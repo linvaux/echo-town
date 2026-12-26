@@ -60,7 +60,7 @@ export function NewspaperModal({
           <p>
             现在是第 {dayOf(now)} 天。今晚 24:00，当天的闲话、流言、天气和面包香气会被一并印进油墨里。
           </p>
-          <p className="paper-small">按空格暂停，或点击上方「8×」让时间快一点。</p>
+          <p className="paper-small">按空格暂停，或点击上方「32×」让时间快一点。</p>
         </div>
       ) : (
         <>
@@ -337,6 +337,59 @@ export function SettingsModal({ snapshot, onClose }: { snapshot: Snapshot; onClo
           )}
         </div>
       </section>
+    </ModalShell>
+  );
+}
+
+export function SleepModal({
+  snapshot,
+  busy,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  snapshot: Snapshot;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const p = snapshot.player;
+  const task = p.task;
+  const day = dayOf(snapshot.now);
+  return (
+    <ModalShell onClose={onClose} className="sleep-modal">
+      <div className="sleep-moon">☾</div>
+      <div className="modal-kicker">GOOD NIGHT · 日报社的阁楼</div>
+      <h2 className="modal-title">把今天收进日记里？</h2>
+      <p className="sleep-copy">
+        第 {day} 天的回声镇会自己走完剩下的夜晚，你会在明早七点被窗外的面包香叫醒。
+        休息前没做完的委托会换成一张新的。
+      </p>
+      <div className="sleep-summary">
+        <div>
+          <span>今天聊过的居民</span>
+          <strong>{p.talkedToday.length} 位</strong>
+        </div>
+        <div>
+          <span>今日委托</span>
+          <strong>{task ? (task.done ? '已完成' : `${task.progress}/${task.target}`) : '—'}</strong>
+        </div>
+        <div>
+          <span>金币</span>
+          <strong>{p.coins}</strong>
+        </div>
+      </div>
+      {task && !task.done && <p className="sleep-warning">「{task.title}」还差一点——不过明天会是新的一天。</p>}
+      {error && <p className="form-error">{error}</p>}
+      <div className="sleep-actions">
+        <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
+          再逛一会儿
+        </button>
+        <button type="button" className="btn-primary sleep-confirm" onClick={onConfirm} disabled={busy}>
+          {busy ? '正在熄灯…' : '☾ 休息到明早'}
+        </button>
+      </div>
     </ModalShell>
   );
 }

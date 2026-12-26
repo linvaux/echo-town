@@ -8,6 +8,9 @@ import type {
   MemoryKind,
   Needs,
   Newspaper,
+  PlayerChoiceOutcome,
+  PlayerState,
+  PlayerTask,
   Resident,
   ResidentStatus,
   SimStats,
@@ -45,7 +48,8 @@ import {
 import { buildVenueSlots } from './slots';
 import { generateDailyNewspaper } from './newspaper';
 
-export const GAME_MINUTES_PER_REAL_SECOND = 5;
+/** Cozy pace for the M2 life-sim slice: 1× ≈ 16 real minutes per town day. */
+export const GAME_MINUTES_PER_REAL_SECOND = 1.5;
 export const SIM_STEP_MINUTES = 0.5;
 export const MAX_MEMORIES_PER_RESIDENT = 80;
 export const MAX_EVENTS_IN_MEMORY = 2400;
@@ -54,6 +58,7 @@ export interface WorldOptions {
   seed?: number;
   now?: number;
   speed?: number;
+  save?: WorldSave;
   onEvent?: (event: WorldEvent) => void;
   onConversation?: (
     event: WorldEvent,
@@ -71,6 +76,31 @@ export interface ActiveRumor {
   text: string;
   at: number;
 }
+
+export interface WorldSave {
+  version: 1;
+  seed: number;
+  now: number;
+  speed: number;
+  weather: Weather;
+  weatherUntil: number | null;
+  festivalUntil: number | null;
+  residents: Resident[];
+  events: WorldEvent[];
+  newspapers: Newspaper[];
+  recentRumors: ActiveRumor[];
+  player: PlayerState;
+  conversations: number;
+  stepsTotal: number;
+  eventSeq: number;
+  memorySeq: number;
+  nextChatCheckAt: number;
+  rngState: number;
+}
+
+export const PLAYER_HOME_ID = 'newsroom';
+export const PLAYER_WALK_TILES_PER_SECOND = 3.15;
+const PLAYER_RADIUS = 0.27;
 
 interface SnapshotExtras {
   metrics: SystemMetrics;
@@ -125,18 +155,22 @@ export class World implements PlannerWorld {
   eventSeq = 0;
   memorySeq = 0;
   nextChatCheckAt: number;
+  player!: PlayerState;
 
   onEvent?: (event: WorldEvent) => void;
   onConversation?: WorldOptions['onConversation'];
   onEventUpdate?: (event: WorldEvent) => void;
 
   private accumulator = 0;
+  private playerInputX = 0;
+  private playerInputY = 0;
 
   constructor(options: WorldOptions = {}) {
-    this.seed = options.seed ?? (Date.now() >>> 0);
+    const save = options.save;
+    this.seed = save?.seed ?? options.seed ?? (Date.now() >>> 0);
     this.rng = new Rng(this.seed);
-    this.now = options.now ?? 8 * 60;
-    this.speed = options.speed ?? 1;
+    this.now = save?.now ?? options.now ?? 8 * 60;
+    this.speed = save?.speed ?? options.speed ?? 1;
     this.map = createMap();
     this.grid = new TownGrid(this.map);
     this.venues = Object.fromEntries(this.map.venues.map((v) => [v.id, v]));
@@ -145,8 +179,15 @@ export class World implements PlannerWorld {
     this.onConversation = options.onConversation;
     this.onEventUpdate = options.onEventUpdate;
     this.nextChatCheckAt = this.now + 12;
+
+    if (save && save.version === 1 && save.player && Array.isArray(save.residents)) {
+      this.restoreFromSave(save);
+      return;
+    }
+
     this.initResidents();
     this.initRelationships();
+    this.initPlayer();
     this.pushEvent({
       at: this.now,
       type: 'system',
@@ -160,6 +201,70 @@ export class World implements PlannerWorld {
       const seed = SEED_BY_ID[agent.id]!;
       this.assignIntent(agent, planNextIntent(this, agent, seed));
     }
+  }
+
+  private initPlayer(): void {
+    const spot = this.playerHomeSpot();
+    const relationships: PlayerState['relationships'] = {};
+    for (const resident of this.residents) {
+      relationships[resident.id] = { affinity: 6, familiarity: 4 };
+    }
+    this.player = {
+      name: '小满',
+      alias: 'Xiaoman',
+      title: '日报新编辑',
+      icon: '🪶',
+      x: spot.x,
+      y: spot.y,
+      facing: 'down',
+      moving: false,
+      color: '#d8a34f',
+      colorDark: '#8c5f2e',
+      hair: '#3d2b24',
+      skin: '#edc2a0',
+      hat: 'beret',
+      homeId: PLAYER_HOME_ID,
+      coins: 0,
+      relationships,
+      talkedToday: [],
+      task: this.makeDailyTask(0),
+      sleepCount: 0,
+    };
+  }
+
+  private playerHomeSpot(): Vec2 {
+    // Stand one tile below the doorstep so the newcomer's nameplate never
+    // collides with the "回声镇日报社" sign above the door.
+    return { x: 58.5, y: 27.2 };
+  }
+
+  private makeDailyTask(serial: number): PlayerTask {
+    const mode = ((serial % 3) + 3) % 3;
+    if (mode === 1) {
+      const seed = RESIDENT_SEEDS[(serial * 5 + 3) % RESIDENT_SEEDS.length]!;
+      return {
+        id: `task-${serial}`,
+        kind: 'talk_to',
+        title: `去和${seed.name}聊聊天`,
+        description: `今天去和${seed.name}说说话，听听TA最近在忙什么。`,
+        target: 1,
+        progress: 0,
+        targetResidentId: seed.id,
+        reward: 12,
+        done: false,
+      };
+    }
+    const target = mode === 2 ? 4 : 3;
+    return {
+      id: `task-${serial}`,
+      kind: 'talk_any',
+      title: mode === 2 ? '镇上的四声回响' : '三句小镇的问候',
+      description: `今天和 ${target} 位不同的居民聊聊天，听听他们最近在忙什么。`,
+      target,
+      progress: 0,
+      reward: mode === 2 ? 20 : 15,
+      done: false,
+    };
   }
 
   private initResidents(): void {
@@ -262,6 +367,238 @@ export class World implements PlannerWorld {
     };
   }
 
+  // -------------------------------------------------------------------------
+  // Player avatar, daily errands and dialogue effects
+  // -------------------------------------------------------------------------
+
+  setPlayerInput(dx: number, dy: number): void {
+    const safeX = Number.isFinite(dx) ? Math.max(-1, Math.min(1, dx)) : 0;
+    const safeY = Number.isFinite(dy) ? Math.max(-1, Math.min(1, dy)) : 0;
+    this.playerInputX = safeX;
+    this.playerInputY = safeY;
+    if (safeX === 0 && safeY === 0) this.player.moving = false;
+  }
+
+  /**
+   * Real-time avatar movement (independent from the simulation speed).
+   * Collision is axis-separated so the player slides along walls instead of
+   * sticking to corners. Four probes approximate a small round footprint.
+   */
+  updatePlayer(realDeltaMs: number): void {
+    const ix = this.playerInputX;
+    const iy = this.playerInputY;
+    if (ix === 0 && iy === 0) {
+      this.player.moving = false;
+      return;
+    }
+    const dt = Math.min(Math.max(realDeltaMs, 0), 120) / 1000;
+    const len = Math.hypot(ix, iy);
+    if (len < 1e-6) {
+      this.player.moving = false;
+      return;
+    }
+    const step = PLAYER_WALK_TILES_PER_SECOND * dt;
+    const vx = (ix / len) * step;
+    const vy = (iy / len) * step;
+    let moved = false;
+    if (vx !== 0 && this.canPlayerStand(this.player.x + vx, this.player.y)) {
+      this.player.x += vx;
+      moved = true;
+    }
+    if (vy !== 0 && this.canPlayerStand(this.player.x, this.player.y + vy)) {
+      this.player.y += vy;
+      moved = true;
+    }
+    if (Math.abs(ix) >= Math.abs(iy)) this.player.facing = ix >= 0 ? 'right' : 'left';
+    else this.player.facing = iy >= 0 ? 'down' : 'up';
+    this.player.moving = moved;
+  }
+
+  private canPlayerStand(x: number, y: number): boolean {
+    const r = PLAYER_RADIUS;
+    for (const [ox, oy] of [
+      [-r, -r],
+      [r, -r],
+      [-r, r],
+      [r, r],
+    ] as const) {
+      if (!this.grid.isWalkable(Math.floor(x + ox), Math.floor(y + oy))) return false;
+    }
+    return true;
+  }
+
+  playerDistanceTo(residentId: string): number {
+    const resident = this.residents.find((r) => r.id === residentId);
+    if (!resident) return Infinity;
+    return Math.hypot(this.player.x - resident.x, this.player.y - resident.y);
+  }
+
+  /**
+   * Apply the result of a player->resident dialogue choice: relationship,
+   * resident memory, world event and daily errand progress in one place.
+   */
+  recordPlayerInteraction(
+    residentId: string,
+    choice: { text: string; reply: string; topic: string; affinity: number; familiarity: number },
+  ): PlayerChoiceOutcome {
+    const resident = this.residents.find((r) => r.id === residentId);
+    if (!resident) throw new Error('找不到这位居民');
+    const affinityDelta = Math.round(Math.max(-5, Math.min(5, choice.affinity)));
+    const familiarityDelta = Math.round(Math.max(0, Math.min(5, choice.familiarity)));
+    const rel = (this.player.relationships[residentId] ??= { affinity: 6, familiarity: 4 });
+    rel.affinity = clamp(rel.affinity + affinityDelta, -100, 100);
+    rel.familiarity = clamp(rel.familiarity + familiarityDelta, 0, 100);
+    rel.lastAt = this.now;
+
+    this.addMemory(resident, {
+      kind: 'conversation',
+      text: `${this.player.name}来找我聊天：“${choice.text}” 我回答：“${choice.reply}”`,
+      importance: choice.topic === '善意' ? 2 : 1,
+    });
+    resident.thought = choice.reply;
+    resident.bubble = { text: choice.reply, at: this.now, until: this.now + 25 };
+    resident.lastSpokeAt = this.now;
+
+    this.pushEvent({
+      at: this.now,
+      type: 'player_chat',
+      title: `${resident.name}和${this.player.name}聊了聊${choice.topic}`,
+      text: `你：“${choice.text}” ${resident.name}：“${choice.reply}”`,
+      agentIds: [residentId],
+      venueId: resident.atVenueId ?? undefined,
+      tone: choice.affinity >= 2 ? 'amber' : 'green',
+      source: 'world',
+    });
+
+    let taskCompleted = false;
+    if (this.player.task && !this.player.task.done) {
+      const firstTalk = !this.player.talkedToday.includes(residentId);
+      if (firstTalk) this.player.talkedToday.push(residentId);
+      const task = this.player.task;
+      if (task.kind === 'talk_any') task.progress = Math.min(task.target, this.player.talkedToday.length);
+      else if (task.kind === 'talk_to' && task.targetResidentId === residentId) task.progress = Math.max(task.progress, 1);
+      if (task.progress >= task.target) {
+        task.done = true;
+        taskCompleted = true;
+        this.player.coins += task.reward;
+        this.pushEvent({
+          at: this.now,
+          type: 'milestone',
+          title: `今日委托完成 · ${task.title}`,
+          text: `委托的报酬是 ${task.reward} 金币。${this.player.name}把今天的见闻记在了随身的小本子上。`,
+          agentIds: [],
+          tone: 'amber',
+          source: 'world',
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      residentId,
+      reply: choice.reply,
+      affinity: Math.round(rel.affinity * 10) / 10,
+      familiarity: Math.round(rel.familiarity * 10) / 10,
+      affinityDelta,
+      familiarityDelta,
+      coins: this.player.coins,
+      taskCompleted,
+      task: this.player.task ? { ...this.player.task } : null,
+    };
+  }
+
+  /**
+   * Put the day to bed: advance the autonomous town to the next 07:00,
+   * deliver a fresh daily errand and wake at the newsroom doorstep.
+   */
+  sleepToNextMorning(): { day: number; now: number; task: PlayerTask } {
+    this.playerInputX = 0;
+    this.playerInputY = 0;
+    const base = Math.floor(this.now / 1440) * 1440;
+    let nextMorning = base + 7 * 60;
+    if (nextMorning <= this.now) nextMorning += 1440;
+    const diff = nextMorning - this.now;
+    if (diff > 0) this.advanceMinutes(diff);
+    this.now = nextMorning;
+    this.speed = 1;
+    this.accumulator = 0;
+    const spot = this.playerHomeSpot();
+    this.player.x = spot.x;
+    this.player.y = spot.y;
+    this.player.facing = 'down';
+    this.player.moving = false;
+    this.player.sleepCount++;
+    this.player.talkedToday = [];
+    this.player.task = this.makeDailyTask(this.player.sleepCount);
+    const day = dayIndexOf(this.now) + 1;
+    this.pushEvent({
+      at: this.now,
+      type: 'system',
+      title: `第 ${day} 天 · 早上好，${this.player.name}`,
+      text: `晨光落在日报社的窗台上。${this.player.task.description}`,
+      agentIds: [],
+      tone: 'amber',
+      source: 'world',
+    });
+    return { day, now: this.now, task: { ...this.player.task } };
+  }
+
+  // -------------------------------------------------------------------------
+  // Save / restore (versioned JSON snapshot used by the server's autosave)
+  // -------------------------------------------------------------------------
+
+  toSave(): WorldSave {
+    const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+    return {
+      version: 1,
+      seed: this.seed,
+      now: this.now,
+      speed: this.speed,
+      weather: this.weather,
+      weatherUntil: this.weatherUntil,
+      festivalUntil: this.festivalUntil,
+      residents: clone(this.residents),
+      events: clone(this.events),
+      newspapers: clone(this.newspapers),
+      recentRumors: clone(this.recentRumors),
+      player: clone(this.player),
+      conversations: this.conversations,
+      stepsTotal: this.stepsTotal,
+      eventSeq: this.eventSeq,
+      memorySeq: this.memorySeq,
+      nextChatCheckAt: this.nextChatCheckAt,
+      rngState: this.rng.getState(),
+    };
+  }
+
+  private restoreFromSave(save: WorldSave): void {
+    const data = JSON.parse(JSON.stringify(save)) as WorldSave;
+    this.now = data.now;
+    this.speed = [0, 1, 2, 4, 8, 32].includes(data.speed) ? data.speed : 1;
+    this.weather = data.weather ?? 'clear';
+    this.weatherUntil = data.weatherUntil ?? null;
+    this.festivalUntil = data.festivalUntil ?? null;
+    this.residents = data.residents;
+    this.events = data.events ?? [];
+    this.newspapers = data.newspapers ?? [];
+    this.recentRumors = data.recentRumors ?? [];
+    this.player = data.player;
+    this.player.moving = false;
+    this.player.relationships ??= {};
+    this.player.talkedToday ??= [];
+    this.player.sleepCount ??= 0;
+    this.player.coins ??= 0;
+    this.conversations = data.conversations ?? 0;
+    this.stepsTotal = data.stepsTotal ?? 0;
+    this.eventSeq = data.eventSeq ?? 0;
+    this.memorySeq = data.memorySeq ?? 0;
+    this.nextChatCheckAt = data.nextChatCheckAt ?? this.now + 12;
+    this.accumulator = 0;
+    this.playerInputX = 0;
+    this.playerInputY = 0;
+    this.rng.setState(data.rngState);
+  }
+
   /**
    * Advance the simulation using real elapsed milliseconds and the current
    * speed setting. Rendering/GUI broadcast stay outside this method.
@@ -280,7 +617,7 @@ export class World implements PlannerWorld {
   }
 
   setSpeed(speed: number): boolean {
-    if (![0, 1, 2, 4, 8].includes(speed)) return false;
+    if (![0, 1, 2, 4, 8, 32].includes(speed)) return false;
     this.speed = speed;
     return true;
   }
@@ -825,6 +1162,16 @@ export class World implements PlannerWorld {
       uptimeSeconds: extras.uptimeSeconds,
       memoryCount: this.residents.reduce((total, r) => total + r.memories.length, 0),
     };
+    const snapshotPlayer: PlayerState = {
+      ...this.player,
+      x: Math.round(this.player.x * 1000) / 1000,
+      y: Math.round(this.player.y * 1000) / 1000,
+      relationships: Object.fromEntries(
+        Object.entries(this.player.relationships).map(([id, rel]) => [id, { ...rel }]),
+      ),
+      talkedToday: [...this.player.talkedToday],
+      task: this.player.task ? { ...this.player.task } : null,
+    };
 
     return {
       now: now,
@@ -832,6 +1179,7 @@ export class World implements PlannerWorld {
       weather: this.weather,
       weatherUntil: this.weatherUntil,
       festivalUntil: this.festivalUntil,
+      player: snapshotPlayer,
       residents: snapshotResidents,
       events: this.events.slice(-70).map((e) => ({
         ...e,

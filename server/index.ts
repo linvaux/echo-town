@@ -4,17 +4,32 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { Bootstrap, Snapshot, SystemMetrics, WorldEvent } from '../shared/types';
+import type {
+  Bootstrap,
+  PlayerChoiceOutcome,
+  PlayerDialogueSession,
+  Snapshot,
+  SystemMetrics,
+  WorldEvent,
+} from '../shared/types';
 import type { DialogueContext, DialogueResult } from './dialogue';
 import { LlmService, buildDialoguePrompt, parseDialogueResponse } from './llm';
 import { MetricsSampler } from './metrics';
-import { World } from './world';
+import { World, type WorldSave } from './world';
 import type { Resident } from '../shared/types';
+import {
+  buildFallbackPlayerDialogue,
+  buildPlayerDialoguePrompt,
+  parsePlayerDialogueResponse,
+  type PlayerDialoguePack,
+} from './player-dialogue';
+import { inSleepWindow, minuteOfDay } from './planner';
+import { SEED_BY_ID } from './residents';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = path.join(ROOT, 'data');
 const DIST_DIR = path.join(ROOT, 'dist');
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 function loadDotEnv(): void {
   const envPath = path.join(ROOT, '.env');
@@ -41,6 +56,16 @@ const startedAt = Date.now();
 const metrics = new MetricsSampler();
 const llm = new LlmService({ dataDir: DATA_DIR });
 const eventLogPath = path.join(DATA_DIR, 'events.jsonl');
+const savePath = path.join(DATA_DIR, 'save.json');
+
+interface StoredPlayerSession {
+  session: PlayerDialogueSession;
+  chosenChoiceId: string | null;
+}
+
+const playerSessions = new Map<string, StoredPlayerSession>();
+let playerSessionSeq = 0;
+const PLAYER_INTERACT_RANGE = 2.6;
 
 function newSessionId(): string {
   return `s-${new Date().toISOString().replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 7)}`;
@@ -97,36 +122,64 @@ function enqueueDialogueEnhancement(
   }
 }
 
-function createWorld(): World {
+function readSave(): WorldSave | null {
+  try {
+    if (!fs.existsSync(savePath)) return null;
+    const raw = JSON.parse(fs.readFileSync(savePath, 'utf8')) as Partial<WorldSave>;
+    if (raw.version === 1 && raw.player && Array.isArray(raw.residents) && raw.residents.length > 0) {
+      return raw as WorldSave;
+    }
+  } catch (error) {
+    console.warn('[save] could not read save.json:', error instanceof Error ? error.message : error);
+  }
+  return null;
+}
+
+function saveWorld(): void {
+  try {
+    fs.writeFileSync(savePath, JSON.stringify(world.toSave()), 'utf8');
+  } catch (error) {
+    console.warn('[save] could not write save.json:', error instanceof Error ? error.message : error);
+  }
+}
+
+function createWorld(loadFromDisk = false): World {
   sessionId = newSessionId();
   const sid = sessionId;
+  playerSessions.clear();
+  const saved = loadFromDisk ? readSave() : null;
   const envSeed = Number(process.env.ECHOTOWN_SEED);
   const seed = Number.isFinite(envSeed) && envSeed > 0 ? envSeed : (Date.now() ^ (Math.random() * 0xffffffff)) >>> 0;
-  const instance = new World({
-    seed,
-    now: 6 * 60 + 30,
-    speed: 1,
-    onEvent: (event) => logWorldEvent(event, sid),
-  });
+  const instance = saved
+    ? new World({ save: saved, onEvent: (event) => logWorldEvent(event, sid) })
+    : new World({
+        seed,
+        now: 6 * 60 + 30,
+        speed: 1,
+        onEvent: (event) => logWorldEvent(event, sid),
+      });
   instance.onEventUpdate = (event) => logWorldEvent(event, sid, true);
   instance.onConversation = (event, a, b, result, context) => {
     enqueueDialogueEnhancement(instance, event, a, b, result, context);
   };
-  // Let the town wake up for 90 game minutes before the curtain rises at 08:00.
-  // This fills the square, gets the bakers to work and warms up the event feed.
-  instance.advanceMinutes(90);
+  if (!saved) {
+    // Let the town wake up for 90 game minutes before the curtain rises at 08:00.
+    // This fills the square, gets the bakers to work and warms up the event feed.
+    instance.advanceMinutes(90);
+  }
   appendLog({
     kind: 'session',
     sessionId: sid,
     realAt: new Date().toISOString(),
     startedAt: Date.now(),
-    seed,
+    seed: instance.seed,
     resumedAtGameMinute: instance.now,
+    resumedFromSave: Boolean(saved),
   });
   return instance;
 }
 
-world = createWorld();
+world = createWorld(true);
 metrics.start(1000);
 if (llm.getStatus().configured) {
   void llm.probe().then(() => broadcastSnapshot());
@@ -171,7 +224,7 @@ app.get('/api/bootstrap', (_req, res) => {
 app.post('/api/speed', (req, res) => {
   const speed = Number(req.body?.speed);
   if (!world.setSpeed(speed)) {
-    res.status(400).json({ ok: false, error: 'speed 必须是 0 / 1 / 2 / 4 / 8' });
+    res.status(400).json({ ok: false, error: 'speed 必须是 0 / 1 / 2 / 4 / 8 / 32' });
     return;
   }
   broadcastSnapshot();
@@ -194,13 +247,120 @@ app.post('/api/inject', (req, res) => {
   res.json({ ok: true, event });
 });
 
+app.post('/api/player/interact', async (req, res) => {
+  const residentId = typeof req.body?.residentId === 'string' ? req.body.residentId : '';
+  const resident = world.residents.find((r) => r.id === residentId);
+  if (!resident) {
+    res.status(404).json({ ok: false, error: '找不到这位居民' });
+    return;
+  }
+  if (world.playerDistanceTo(residentId) > PLAYER_INTERACT_RANGE) {
+    res.status(400).json({ ok: false, error: `离${resident.name}太远了，走近一点再聊吧` });
+    return;
+  }
+  const seed = SEED_BY_ID[residentId];
+  if (resident.intent?.action === 'sleep' || (seed && inSleepWindow(seed, minuteOfDay(world.now)))) {
+    res.status(409).json({ ok: false, error: `${resident.name}正在熟睡，还是别打扰TA了。` });
+    return;
+  }
+
+  let pack: PlayerDialoguePack = buildFallbackPlayerDialogue(world, resident);
+  let source: 'rules' | 'llm' = 'rules';
+  if (llm.getStatus().ready) {
+    try {
+      const raw = await llm.chat(buildPlayerDialoguePrompt(world, resident), {
+        temperature: 0.76,
+        maxTokens: 460,
+        timeoutMs: 15_000,
+      });
+      const parsed = parsePlayerDialogueResponse(raw);
+      if (parsed) {
+        pack = parsed;
+        source = 'llm';
+      } else {
+        console.warn(
+          `[player-dialogue] invalid LLM JSON for ${resident.name}; using fallback. Raw: ${raw.slice(0, 500)}`,
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `[player-dialogue] LLM unavailable for ${resident.name}:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+
+  const id = `pd-${Date.now().toString(36)}-${++playerSessionSeq}`;
+  const session: PlayerDialogueSession = {
+    id,
+    residentId,
+    greeting: pack.greeting,
+    choices: pack.choices.map((choice, index) => ({ ...choice, id: `c${index}` })),
+    source,
+  };
+  playerSessions.set(id, { session, chosenChoiceId: null });
+  while (playerSessions.size > 64) {
+    const first = playerSessions.keys().next().value;
+    if (first === undefined) break;
+    playerSessions.delete(first);
+  }
+  res.json({ ok: true, session });
+});
+
+app.post('/api/player/choose', (req, res) => {
+  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
+  const choiceId = typeof req.body?.choiceId === 'string' ? req.body.choiceId : '';
+  const stored = playerSessions.get(sessionId);
+  if (!stored) {
+    res.status(404).json({ ok: false, error: '这段对话已经飘走了，再和TA打个招呼吧。' });
+    return;
+  }
+  if (stored.chosenChoiceId) {
+    res.status(409).json({ ok: false, error: '这句话已经说过了。' });
+    return;
+  }
+  const choice = stored.session.choices.find((c) => c.id === choiceId);
+  if (!choice) {
+    res.status(400).json({ ok: false, error: '没有这个对话选项。' });
+    return;
+  }
+  try {
+    const outcome: PlayerChoiceOutcome = world.recordPlayerInteraction(stored.session.residentId, {
+      text: choice.text,
+      reply: choice.reply,
+      topic: choice.topic,
+      affinity: choice.affinity,
+      familiarity: choice.familiarity,
+    });
+    stored.chosenChoiceId = choiceId;
+    saveWorld();
+    broadcastSnapshot();
+    res.json({ ok: true, outcome });
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error instanceof Error ? error.message : '对话没有成功。' });
+  }
+});
+
+app.post('/api/player/sleep', (req, res) => {
+  if (req.body?.confirm !== true) {
+    res.status(400).json({ ok: false, error: '休息需要 confirm: true' });
+    return;
+  }
+  playerSessions.clear();
+  const result = world.sleepToNextMorning();
+  saveWorld();
+  broadcastSnapshot();
+  res.json({ ok: true, snapshot: makeSnapshot(), day: result.day, task: result.task });
+});
+
 app.post('/api/reset', (req, res) => {
   if (req.body?.confirm !== true) {
     res.status(400).json({ ok: false, error: '重置需要 confirm: true' });
     return;
   }
   appendLog({ kind: 'reset', sessionId, realAt: new Date().toISOString() });
-  world = createWorld();
+  world = createWorld(false);
+  saveWorld();
   broadcastSnapshot();
   res.json({ ok: true, snapshot: makeSnapshot() });
 });
@@ -253,8 +413,24 @@ const clients = new Set<WebSocket>();
 wss.on('connection', (socket) => {
   clients.add(socket);
   socket.send(JSON.stringify({ type: 'snapshot', snapshot: makeSnapshot() }));
-  socket.on('close', () => clients.delete(socket));
-  socket.on('error', () => clients.delete(socket));
+  socket.on('message', (raw) => {
+    try {
+      const message = JSON.parse(String(raw)) as { type?: string; dx?: number; dy?: number };
+      if (message.type === 'player_input') {
+        world.setPlayerInput(Number(message.dx ?? 0), Number(message.dy ?? 0));
+      }
+    } catch {
+      // Ignore malformed client frames.
+    }
+  });
+  socket.on('close', () => {
+    clients.delete(socket);
+    world.setPlayerInput(0, 0);
+  });
+  socket.on('error', () => {
+    clients.delete(socket);
+    world.setPlayerInput(0, 0);
+  });
 });
 
 function broadcastSnapshot(): void {
@@ -266,11 +442,13 @@ function broadcastSnapshot(): void {
 }
 
 const LOOP_MS = 50;
+let lastAutosaveAt = performance.now();
 setInterval(() => {
   const loopNow = performance.now();
   const dt = loopNow - lastLoopAt;
   lastLoopAt = loopNow;
   stepsInWindow += world.tick(dt);
+  world.updatePlayer(dt);
   if (loopNow - windowStartedAt >= 1000) {
     measuredStepsPerSec = Math.round(stepsInWindow / ((loopNow - windowStartedAt) / 1000));
     measuredSnapshotsPerSec = Math.round(snapshotsInWindow / ((loopNow - windowStartedAt) / 1000));
@@ -283,6 +461,10 @@ setInterval(() => {
     snapshotsInWindow++;
     lastBroadcastAt = loopNow;
   }
+  if (loopNow - lastAutosaveAt >= 3000) {
+    saveWorld();
+    lastAutosaveAt = loopNow;
+  }
 }, LOOP_MS);
 
 server.listen(PORT, '127.0.0.1', () => {
@@ -290,8 +472,12 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('  ✦  E C H O T O W N  ·  回声镇');
   console.log('  ─────────────────────────────────────────────');
   console.log(`  小镇入口   http://127.0.0.1:${PORT}`);
-  console.log(`  居民       ${world.residents.length} 位   时间：第 1 天 08:00`);
+  const startDay = Math.floor(world.now / 1440) + 1;
+  const startHour = String(Math.floor(((world.now % 1440) + 1440) % 1440 / 60)).padStart(2, '0');
+  const startMinute = String(Math.floor(world.now % 60)).padStart(2, '0');
+  console.log(`  居民       ${world.residents.length} 位   ${world.player.name}（${world.player.title}）  第 ${startDay} 天 ${startHour}:${startMinute}`);
   console.log(`  事件日志   ${eventLogPath}`);
+  console.log(`  自动存档   ${savePath}`);
   console.log(`  本地 LLM   ${llm.getStatus().configured ? `${llm.getStatus().baseUrl} (${llm.getStatus().model || 'probe on start'})` : '未配置 · 将使用模板对话'}`);
   console.log('  ─────────────────────────────────────────────');
   console.log('');
@@ -307,6 +493,7 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 });
 
 function shutdown(): void {
+  saveWorld();
   metrics.stop();
   for (const socket of clients) socket.close();
   wss.close();

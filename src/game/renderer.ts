@@ -122,6 +122,13 @@ export class TownRenderer {
   private snapshotAt = 0;
   private previous: Map<string, { x: number; y: number }> = new Map();
   private rendered: Map<string, { x: number; y: number }> = new Map();
+  private cameraMode: 'player' | 'town' = 'player';
+  private cameraZoom = 2;
+  private cameraCenterX = 0;
+  private cameraCenterY = 0;
+  private cameraX = 0;
+  private cameraY = 0;
+  private cameraReady = false;
 
   constructor(canvas: HTMLCanvasElement, map: MapData) {
     this.canvas = canvas;
@@ -157,18 +164,24 @@ export class TownRenderer {
     this.hoverId = id;
   }
 
+  setCameraMode(mode: 'player' | 'town'): void {
+    this.cameraMode = mode;
+  }
+
   /** Convert pointer coordinates in canvas pixels to a villager id. */
   hitTest(px: number, py: number): string | null {
     const snapshot = this.snapshot;
     if (!snapshot) return null;
+    const wx = px / this.cameraZoom + this.cameraX;
+    const wy = py / this.cameraZoom + this.cameraY;
     let best: { id: string; d: number } | null = null;
     const T = this.T;
     for (const r of snapshot.residents) {
       const pos = this.displayedPosition(r.id, r.x, r.y);
       const ax = pos.x * T;
       const ay = pos.y * T;
-      const dx = Math.abs(px - ax);
-      const dy = py - (ay - 14);
+      const dx = Math.abs(wx - ax);
+      const dy = wy - (ay - 14);
       if (dx <= 15 && dy >= -23 && dy <= 24) {
         const d = dx * dx + dy * dy;
         if (!best || d < best.d) best = { id: r.id, d };
@@ -182,7 +195,10 @@ export class TownRenderer {
     const r = this.snapshot.residents.find((x) => x.id === id);
     if (!r) return null;
     const pos = this.displayedPosition(id, r.x, r.y);
-    return { x: pos.x * this.T, y: pos.y * this.T - 42 };
+    return {
+      x: (pos.x * this.T - this.cameraX) * this.cameraZoom,
+      y: (pos.y * this.T - 42 - this.cameraY) * this.cameraZoom,
+    };
   }
 
   private displayedPosition(id: string, targetX: number, targetY: number): { x: number; y: number } {
@@ -199,15 +215,46 @@ export class TownRenderer {
     const W = this.map.width * this.T;
     const H = this.map.height * this.T;
     const T = this.T;
+    const canvasW = this.canvas.width;
+    const canvasH = this.canvas.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(0, 0, canvasW, canvasH);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.staticLayer, 0, 0);
-
     if (!snapshot) return;
     const time = timeMs / 1000;
     const dayMinute = ((snapshot.now % 1440) + 1440) % 1440;
     const night = nightFactor(dayMinute);
+
+    // Cozy 2× life-sim camera following the newcomer; the whole-town overview
+    // remains available as an optional observer camera.
+    const playerPos = this.displayedPosition('player', snapshot.player.x, snapshot.player.y);
+    const targetZoom = this.cameraMode === 'town' ? 1 : 2;
+    const targetViewW = canvasW / targetZoom;
+    const targetViewH = canvasH / targetZoom;
+    let targetX = W / 2;
+    let targetY = H / 2;
+    if (this.cameraMode === 'player') {
+      targetX = clamp(playerPos.x * T, targetViewW / 2, W - targetViewW / 2);
+      targetY = clamp(playerPos.y * T, targetViewH / 2, H - targetViewH / 2);
+    }
+    if (!this.cameraReady) {
+      this.cameraZoom = targetZoom;
+      this.cameraCenterX = targetX;
+      this.cameraCenterY = targetY;
+      this.cameraReady = true;
+    } else {
+      this.cameraZoom = lerp(this.cameraZoom, targetZoom, 0.15);
+      this.cameraCenterX = lerp(this.cameraCenterX, targetX, 0.19);
+      this.cameraCenterY = lerp(this.cameraCenterY, targetY, 0.19);
+      const halfW = canvasW / (2 * this.cameraZoom);
+      const halfH = canvasH / (2 * this.cameraZoom);
+      this.cameraCenterX = clamp(this.cameraCenterX, halfW, W - halfW);
+      this.cameraCenterY = clamp(this.cameraCenterY, halfH, H - halfH);
+    }
+    this.cameraX = this.cameraCenterX - canvasW / (2 * this.cameraZoom);
+    this.cameraY = this.cameraCenterY - canvasH / (2 * this.cameraZoom);
+    ctx.setTransform(this.cameraZoom, 0, 0, this.cameraZoom, -this.cameraX * this.cameraZoom, -this.cameraY * this.cameraZoom);
+    ctx.drawImage(this.staticLayer, 0, 0);
 
     this.drawWater(ctx, snapshot, time);
     this.drawFountainSpray(ctx, time);
@@ -228,10 +275,23 @@ export class TownRenderer {
       newRendered.set(r.id, pos);
       return { id: r.id, x: pos.x, y: pos.y, order: r.y };
     });
+    newRendered.set('player', playerPos);
+    ordered.push({ id: 'player', x: playerPos.x, y: playerPos.y, order: snapshot.player.y });
     ordered.sort((a, b) => a.order - b.order);
 
     // Selection and hover rings sit beneath the characters.
     for (const a of ordered) {
+      if (a.id === 'player') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,216,142,0.78)';
+        ctx.lineWidth = 1.5;
+        ctx.shadowColor = 'rgba(255,196,96,0.75)';
+        ctx.shadowBlur = 8;
+        ellipse(ctx, a.x * T, a.y * T + 5, 13, 6.5);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       if (a.id !== this.selectedId && a.id !== this.hoverId) continue;
       const px = a.x * T;
       const py = a.y * T + 5;
@@ -248,6 +308,22 @@ export class TownRenderer {
 
     const byId = new Map(snapshot.residents.map((r) => [r.id, r]));
     for (const a of ordered) {
+      if (a.id === 'player') {
+        const p = snapshot.player;
+        const playerFigure = {
+          id: 'player',
+          name: `${p.name}（你）`,
+          color: p.color,
+          colorDark: p.colorDark,
+          hair: p.hair,
+          skin: p.skin,
+          hat: p.hat,
+          facing: p.facing,
+          moving: p.moving,
+        } as unknown as Resident;
+        this.drawResident(ctx, playerFigure, a.x * T, a.y * T, time, snapshot);
+        continue;
+      }
       const r = byId.get(a.id);
       if (!r) continue;
       this.drawResident(ctx, r, a.x * T, a.y * T, time, snapshot);
@@ -260,12 +336,13 @@ export class TownRenderer {
       this.drawFloatingUI(ctx, r, a.x * T, a.y * T, snapshot, time);
     }
 
-    // Soft cinematic vignette.
-    const vignette = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.8);
+    // Soft cinematic vignette in screen space, so it also frames the zoomed view.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const vignette = ctx.createRadialGradient(canvasW / 2, canvasH / 2, canvasH * 0.3, canvasW / 2, canvasH / 2, canvasH * 0.8);
     vignette.addColorStop(0, 'rgba(6,10,16,0)');
     vignette.addColorStop(1, 'rgba(6,10,16,0.28)');
     ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, 0, canvasW, canvasH);
 
     this.rendered = newRendered;
   }
@@ -1096,6 +1173,18 @@ export class TownRenderer {
 
   private drawAccessory(ctx: CanvasRenderingContext2D, r: Resident): void {
     switch (r.hat) {
+      case 'beret':
+        ctx.fillStyle = '#3f6663';
+        ctx.beginPath();
+        ctx.ellipse(-0.8, -31.5, 9.2, 5.2, -0.25, 0, PI2);
+        ctx.fill();
+        ctx.fillStyle = '#5b8a84';
+        ctx.beginPath();
+        ctx.ellipse(-3, -33.4, 5.4, 2.4, -0.3, 0, PI2);
+        ctx.fill();
+        ctx.fillStyle = '#e7be72';
+        ctx.fillRect(1, -38, 2, 3.5);
+        break;
       case 'bandana':
         ctx.fillStyle = '#f4ebd9';
         ctx.beginPath();

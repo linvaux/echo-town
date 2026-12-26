@@ -13,9 +13,10 @@ describe('EchoTown map', () => {
     expect(map.height).toBe(36);
     expect(map.tileSize).toBe(TILE_SIZE);
     expect(map.tiles).toHaveLength(60 * 36);
-    expect(map.buildings.length).toBe(14);
-    expect(map.venues.length).toBe(17);
-    expect(new Set(map.venues.map((v) => v.id)).size).toBe(17);
+    expect(map.buildings.length).toBe(15);
+    expect(map.venues.length).toBe(18);
+    expect(new Set(map.venues.map((v) => v.id)).size).toBe(18);
+    expect(map.buildings.some((b) => b.id === 'newsroom')).toBe(true);
     expect(OUTDOOR_VENUES.map((v) => v.id)).toEqual(['plaza', 'park', 'farm']);
     expect(createMap).toBeTypeOf('function');
   });

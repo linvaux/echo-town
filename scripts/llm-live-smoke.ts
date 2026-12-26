@@ -22,8 +22,8 @@ if (!initial.ready) {
 }
 
 await api('/api/reset', { method: 'POST', body: JSON.stringify({ confirm: true }) });
-await api('/api/speed', { method: 'POST', body: JSON.stringify({ speed: 8 }) });
-console.log('Reset to day 1 08:00 at 8×; injecting 星光节 to fill the square...');
+await api('/api/speed', { method: 'POST', body: JSON.stringify({ speed: 32 }) });
+console.log('Reset to day 1 08:00 at 32×; injecting 星光节 to fill the square...');
 await api('/api/inject', { method: 'POST', body: JSON.stringify({ type: 'festival' }) });
 
 let peakGpu = 0;

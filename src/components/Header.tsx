@@ -6,8 +6,12 @@ interface Props {
   snapshot: Snapshot;
   speedBusy: boolean;
   hasUnreadPaper: boolean;
+  musicOn: boolean;
+  musicStarted: boolean;
   onSpeed: (speed: number) => void;
   onNewspaper: () => void;
+  onSleep: () => void;
+  onToggleMusic: () => void;
   onSettings: () => void;
 }
 
@@ -36,7 +40,18 @@ export function BrandMark() {
   );
 }
 
-export function Header({ snapshot, speedBusy, hasUnreadPaper, onSpeed, onNewspaper, onSettings }: Props) {
+export function Header({
+  snapshot,
+  speedBusy,
+  hasUnreadPaper,
+  musicOn,
+  musicStarted,
+  onSpeed,
+  onNewspaper,
+  onSleep,
+  onToggleMusic,
+  onSettings,
+}: Props) {
   const day = dayOf(snapshot.now);
   const weekday = weekdayLabel(Math.floor(snapshot.now / 1440));
   const time = formatClock(snapshot.now);
@@ -101,10 +116,24 @@ export function Header({ snapshot, speedBusy, hasUnreadPaper, onSpeed, onNewspap
           ))}
         </div>
         <div className="header-actions">
+          <button
+            type="button"
+            className={`header-btn icon-btn music-btn ${musicOn ? 'is-on' : ''} ${musicStarted ? 'is-playing' : ''}`}
+            onClick={onToggleMusic}
+            aria-pressed={musicOn}
+            aria-label={musicOn ? '关闭背景音乐' : '开启背景音乐'}
+            title={musicOn ? (musicStarted ? '背景音乐：播放中（点击关闭）' : '点击开启背景音乐') : '背景音乐已关闭（点击开启）'}
+          >
+            <span className="music-note">♪</span>
+          </button>
           <button type="button" className={`header-btn paper-btn ${hasUnreadPaper ? 'has-unread' : ''}`} onClick={onNewspaper} title="小镇日报">
             <span className="header-btn-icon">📰</span>
             <span>日报</span>
             {hasUnreadPaper && <i className="unread-dot" />}
+          </button>
+          <button type="button" className="header-btn rest-btn" onClick={onSleep} title="结束今天，休息到明早">
+            <span className="header-btn-icon">☾</span>
+            <span>休息</span>
           </button>
           <button type="button" className="header-btn settings-btn" onClick={onSettings} title="本地 LLM 与小镇设置">
             <i className={`llm-dot ${llmDotClass}`} />

@@ -8,6 +8,7 @@ import {
   relationshipInfo,
   weekdayLabel,
 } from '../utils';
+import { Portrait } from './Portrait';
 
 interface Props {
   resident: Resident | null;
@@ -53,12 +54,7 @@ export function ResidentDetail({ resident, residents, venues }: Props) {
   return (
     <section className="panel inspector" aria-label={`${r.name}的居民档案`}>
       <div className="inspector-head">
-        <div
-          className="avatar avatar-lg"
-          style={{ background: `linear-gradient(150deg, ${r.color}, ${r.colorDark})` }}
-        >
-          {r.icon}
-        </div>
+        <Portrait figure={{ ...r }} className="portrait-inspector" />
         <div className="inspector-title">
           <div className="eyebrow">RESIDENT FILE · {r.alias.toUpperCase()}</div>
           <h2>

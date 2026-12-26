@@ -74,6 +74,8 @@ export function eventIcon(type: string): string {
   switch (type) {
     case 'conversation':
       return '💬';
+    case 'player_chat':
+      return '🪶';
     case 'weather':
       return '🌧';
     case 'festival':
@@ -95,6 +97,8 @@ export function eventLabel(type: string): string {
   switch (type) {
     case 'conversation':
       return '闲聊';
+    case 'player_chat':
+      return '交谈';
     case 'weather':
       return '天气';
     case 'festival':

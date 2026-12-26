@@ -30,6 +30,7 @@ export type MemoryKind = 'conversation' | 'event' | 'observation' | 'reflection'
 export type EventType =
   | 'system'
   | 'conversation'
+  | 'player_chat'
   | 'weather'
   | 'festival'
   | 'rumor'
@@ -131,6 +132,71 @@ export interface Resident {
   lastMealDay?: number;
   nextChatAt?: number;
   visitCount: number;
+}
+
+export interface PlayerTask {
+  id: string;
+  kind: 'talk_any' | 'talk_to';
+  title: string;
+  description: string;
+  target: number;
+  progress: number;
+  targetResidentId?: string;
+  reward: number;
+  done: boolean;
+}
+
+/** The human-controlled newcomer. All positions use the same tile space as residents. */
+export interface PlayerState {
+  name: string;
+  alias: string;
+  title: string;
+  icon: string;
+  x: number;
+  y: number;
+  facing: Direction;
+  moving: boolean;
+  color: string;
+  colorDark: string;
+  hair: string;
+  skin: string;
+  hat?: string;
+  homeId: string;
+  coins: number;
+  relationships: Record<string, Relationship>;
+  talkedToday: string[];
+  task: PlayerTask | null;
+  sleepCount: number;
+}
+
+export interface PlayerDialogueChoice {
+  id: string;
+  text: string;
+  reply: string;
+  topic: string;
+  affinity: number;
+  familiarity: number;
+}
+
+export interface PlayerDialogueSession {
+  id: string;
+  residentId: string;
+  greeting: string;
+  choices: PlayerDialogueChoice[];
+  source: 'rules' | 'llm';
+}
+
+export interface PlayerChoiceOutcome {
+  ok: boolean;
+  residentId: string;
+  reply: string;
+  affinity: number;
+  familiarity: number;
+  affinityDelta: number;
+  familiarityDelta: number;
+  coins: number;
+  taskCompleted: boolean;
+  task: PlayerTask | null;
 }
 
 export interface Building {
@@ -260,6 +326,7 @@ export interface Snapshot {
   weather: Weather;
   weatherUntil: number | null;
   festivalUntil: number | null;
+  player: PlayerState;
   residents: Resident[];
   events: WorldEvent[];
   newspapers: Newspaper[];
@@ -280,7 +347,7 @@ export interface WsMessage {
   snapshot: Snapshot;
 }
 
-export const SPEED_OPTIONS = [0, 1, 2, 4, 8] as const;
+export const SPEED_OPTIONS = [0, 1, 2, 4, 8, 32] as const;
 
 export const ACTION_LABELS: Record<ActionType, string> = {
   sleep: '睡觉',

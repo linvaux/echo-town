@@ -246,6 +246,23 @@ export const BUILDINGS: Building[] = [
     description: '南坡的农舍，门口有刚收的南瓜和一只不请自来的猫。',
     windowCols: 2,
   },
+  {
+    id: 'newsroom',
+    name: '回声镇日报社',
+    icon: '📰',
+    kind: 'home',
+    x: 57,
+    y: 21,
+    w: 3,
+    h: 4,
+    doorSide: 'bottom',
+    door: { x: 58, y: 25 },
+    wall: '#eadfc9',
+    roof: '#3f5268',
+    accent: '#e7bb6c',
+    description: '星环镇东边的小小报社，也是新编辑的阁楼住处。楼下的油墨机每天夜里都会轻声咳嗽。',
+    windowCols: 1,
+  },
 ];
 
 export const OUTDOOR_VENUES: VenueInfo[] = [

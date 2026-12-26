@@ -1,4 +1,12 @@
-import type { Bootstrap, LlmStatus, Snapshot, WorldEvent } from '../shared/types';
+import type {
+  Bootstrap,
+  LlmStatus,
+  PlayerChoiceOutcome,
+  PlayerDialogueSession,
+  PlayerTask,
+  Snapshot,
+  WorldEvent,
+} from '../shared/types';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -30,6 +38,12 @@ export const api = {
   setSpeed: (speed: number) => post<{ ok: boolean; speed: number }>('/api/speed', { speed }),
   injectEvent: (type: 'rain' | 'festival' | 'rumor', targetId?: string) =>
     post<{ ok: boolean; event: WorldEvent }>('/api/inject', { type, targetId }),
+  playerInteract: (residentId: string) =>
+    post<{ ok: boolean; session: PlayerDialogueSession }>('/api/player/interact', { residentId }),
+  playerChoose: (sessionId: string, choiceId: string) =>
+    post<{ ok: boolean; outcome: PlayerChoiceOutcome }>('/api/player/choose', { sessionId, choiceId }),
+  playerSleep: () =>
+    post<{ ok: boolean; snapshot: Snapshot; day: number; task: PlayerTask }>('/api/player/sleep', { confirm: true }),
   resetWorld: () => post<{ ok: boolean; snapshot: Snapshot }>('/api/reset', { confirm: true }),
   configureLlm: (payload: { baseUrl: string; model: string; apiKey?: string }) =>
     post<{ ok: boolean; status: LlmStatus }>('/api/llm', payload),

@@ -7,6 +7,7 @@ interface Props {
   map: MapData;
   snapshot: Snapshot;
   selectedId: string | null;
+  cameraMode: 'player' | 'town';
   onSelect: (id: string) => void;
 }
 
@@ -16,7 +17,7 @@ interface HoverState {
   top: number;
 }
 
-export function TownCanvas({ map, snapshot, selectedId, onSelect }: Props) {
+export function TownCanvas({ map, snapshot, selectedId, cameraMode, onSelect }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<TownRenderer | null>(null);
@@ -46,6 +47,10 @@ export function TownCanvas({ map, snapshot, selectedId, onSelect }: Props) {
   useEffect(() => {
     rendererRef.current?.setSelected(selectedId);
   }, [selectedId]);
+
+  useEffect(() => {
+    rendererRef.current?.setCameraMode(cameraMode);
+  }, [cameraMode]);
 
   const locate = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
