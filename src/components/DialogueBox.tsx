@@ -7,7 +7,7 @@ import type {
   Resident,
 } from '../../shared/types';
 import { moodInfo } from '../utils';
-import { Portrait } from './Portrait';
+import { Portrait, type PortraitExpression } from './Portrait';
 
 export type DialoguePhase = 'loading' | 'choosing' | 'answering' | 'answered';
 
@@ -32,6 +32,12 @@ export function DialogueBox({ state, resident, player, onChoose, onClose }: Prop
   const busy = phase === 'loading' || phase === 'answering';
   const relationship = player.relationships[resident.id];
   const mood = moodInfo(resident.mood);
+  let portraitExpression: PortraitExpression = resident.mood >= 66 ? 'happy' : resident.mood < 32 ? 'sad' : 'neutral';
+  if (phase === 'loading' || phase === 'answering') portraitExpression = 'thinking';
+  if (phase === 'answered' && outcome) {
+    portraitExpression =
+      outcome.affinityDelta < 0 ? 'annoyed' : outcome.affinityDelta > 0 ? 'happy' : 'neutral';
+  }
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -70,7 +76,7 @@ export function DialogueBox({ state, resident, player, onChoose, onClose }: Prop
       aria-label={`和${resident.name}对话`}
     >
       <div className="dialogue-portrait-wrap">
-        <Portrait figure={{ ...resident }} className="portrait-dialogue" />
+        <Portrait figure={{ ...resident }} className="portrait-dialogue" expression={portraitExpression} />
         <div className="dialogue-portrait-role">{resident.icon} {resident.role}</div>
       </div>
 

@@ -1,6 +1,8 @@
 import type {
   ActionType,
+  CropId,
   DialogueLine,
+  GardenPlot,
   Intent,
   LlmStatus,
   MapData,
@@ -22,6 +24,7 @@ import type {
   Weather,
   WorldEvent,
 } from '../shared/types';
+import { CROPS, CROP_BY_ID, createInitialGarden, nextUnlockCost } from '../shared/farming';
 import { createMap } from './map';
 import { TownGrid } from './pathfinding';
 import { Rng } from './rng';
@@ -229,6 +232,31 @@ export class World implements PlannerWorld {
       talkedToday: [],
       task: this.makeDailyTask(0),
       sleepCount: 0,
+      garden: createInitialGarden(),
+    };
+    this.player.garden.order = this.makeGardenOrder(0);
+  }
+
+  private makeGardenOrder(serial: number): NonNullable<PlayerState['garden']['order']> {
+    const templates = [
+      { residentId: 'mara', cropId: 'radish' as CropId, quantity: 2, bonus: 8 },
+      { residentId: 'rosa', cropId: 'marigold' as CropId, quantity: 1, bonus: 10 },
+      { residentId: 'theo', cropId: 'tomato' as CropId, quantity: 1, bonus: 12 },
+      { residentId: 'otto', cropId: 'pumpkin' as CropId, quantity: 1, bonus: 16 },
+      { residentId: 'juno', cropId: 'marigold' as CropId, quantity: 2, bonus: 18 },
+      { residentId: 'hugo', cropId: 'radish' as CropId, quantity: 3, bonus: 12 },
+    ];
+    const template = templates[((serial % templates.length) + templates.length) % templates.length]!;
+    const round = Math.floor(serial / templates.length);
+    const resident = SEED_BY_ID[template.residentId];
+    return {
+      id: `garden-order-${serial}`,
+      residentId: template.residentId,
+      residentName: resident?.name ?? '一位镇民',
+      cropId: template.cropId,
+      quantity: template.quantity + round,
+      bonus: template.bonus + round * 4,
+      fulfilled: false,
     };
   }
 
@@ -507,6 +535,222 @@ export class World implements PlannerWorld {
     };
   }
 
+  // -------------------------------------------------------------------------
+  // 小满的小院 — a small, persistent Stardew-style garden loop
+  // -------------------------------------------------------------------------
+
+  private gardenPlotOrThrow(plotId: string): GardenPlot {
+    const plot = this.player.garden.plots.find((p) => p.id === plotId);
+    if (!plot) throw new Error('找不到这块菜畦');
+    return plot;
+  }
+
+  plantCrop(plotId: string, cropId: CropId): string {
+    const crop = CROP_BY_ID[cropId];
+    if (!crop) throw new Error('没有这种种子');
+    const garden = this.player.garden;
+    const plot = this.gardenPlotOrThrow(plotId);
+    if (!plot.unlocked) throw new Error('这块菜畦还没开垦');
+    if (plot.cropId) throw new Error(`这里已经种着${CROP_BY_ID[plot.cropId].name}了，先收获吧`);
+    if ((garden.seeds[cropId] ?? 0) <= 0) throw new Error(`没有${crop.seedName}了，去邮购一些吧`);
+    garden.seeds[cropId]--;
+    plot.cropId = cropId;
+    plot.stage = 0;
+    plot.watered = false;
+    garden.totalPlanted++;
+    this.pushEvent({
+      at: this.now,
+      type: 'garden',
+      title: `${this.player.name}种下了${crop.name}`,
+      text: `${crop.name}需要 ${crop.growDays} 天。今晚记得给它浇水。`,
+      agentIds: [],
+      tone: 'green',
+      source: 'world',
+    });
+    return `种下了${crop.name}。别忘了浇水。`;
+  }
+
+  /** With no plotId, waters every growing crop that is still thirsty. */
+  waterGarden(plotId?: string): string {
+    const garden = this.player.garden;
+    if (plotId) {
+      const plot = this.gardenPlotOrThrow(plotId);
+      if (!plot.unlocked) throw new Error('这块菜畦还没开垦');
+      if (!plot.cropId) throw new Error('这块菜畦还空着');
+      const crop = CROP_BY_ID[plot.cropId];
+      if (plot.stage >= crop.growDays) throw new Error(`${crop.name}已经成熟了，不用再浇水`);
+      if (plot.watered) return '今天已经浇过水了，泥土还是湿的。';
+      plot.watered = true;
+      return '浇过水了，泥土变得湿润。';
+    }
+    let count = 0;
+    for (const plot of garden.plots) {
+      if (!plot.unlocked || !plot.cropId) continue;
+      const crop = CROP_BY_ID[plot.cropId];
+      if (plot.stage >= crop.growDays || plot.watered) continue;
+      plot.watered = true;
+      count++;
+    }
+    if (count === 0) return '菜畦们现在不渴。';
+    return `给 ${count} 块菜畦浇了水。`;
+  }
+
+  harvestPlot(plotId: string): string {
+    const garden = this.player.garden;
+    const plot = this.gardenPlotOrThrow(plotId);
+    if (!plot.unlocked) throw new Error('这块菜畦还没开垦');
+    if (!plot.cropId) throw new Error('这块菜畦还空着');
+    const crop = CROP_BY_ID[plot.cropId];
+    if (plot.stage < crop.growDays) {
+      throw new Error(`${crop.name}还在长，再等等吧（${plot.stage}/${crop.growDays}）`);
+    }
+    garden.produce[crop.id] = (garden.produce[crop.id] ?? 0) + 1;
+    garden.harvestCount[crop.id] = (garden.harvestCount[crop.id] ?? 0) + 1;
+    garden.totalHarvested++;
+    plot.cropId = null;
+    plot.stage = 0;
+    plot.watered = false;
+    this.pushEvent({
+      at: this.now,
+      type: 'garden',
+      title: `${this.player.name}收获了${crop.name}`,
+      text: `${crop.name}已放进收成篮。可以拿去卖金币，也可以留着当作小院的纪念。`,
+      agentIds: [],
+      tone: 'amber',
+      source: 'world',
+    });
+    return `收获了 ${crop.name}！已经放进收成篮。`;
+  }
+
+  buySeed(cropId: CropId, quantity = 1): string {
+    const crop = CROP_BY_ID[cropId];
+    if (!crop) throw new Error('没有这种种子');
+    const qty = Math.max(1, Math.min(10, Math.floor(quantity)));
+    const cost = crop.seedCost * qty;
+    if (this.player.coins < cost) {
+      throw new Error(`金币不够：${qty} 包${crop.seedName}需要 ${cost} 金币，你现在有 ${this.player.coins} 金币。`);
+    }
+    this.player.coins -= cost;
+    this.player.garden.seeds[cropId] = (this.player.garden.seeds[cropId] ?? 0) + qty;
+    return `买到 ${qty} 包${crop.seedName}，花了 ${cost} 金币。`;
+  }
+
+  sellProduce(cropId: CropId, all = false): string {
+    const crop = CROP_BY_ID[cropId];
+    if (!crop) throw new Error('没有这种收成');
+    const garden = this.player.garden;
+    const owned = garden.produce[cropId] ?? 0;
+    const qty = all ? owned : Math.min(owned, 1);
+    if (qty <= 0) throw new Error(`收成篮里还没有${crop.name}`);
+    const total = crop.sellPrice * qty;
+    garden.produce[cropId] -= qty;
+    this.player.coins += total;
+    garden.totalEarned += total;
+    this.pushEvent({
+      at: this.now,
+      type: 'garden',
+      title: `${this.player.name}卖出了 ${qty} 份${crop.name}`,
+      text: `收成篮轻了一点，钱袋鼓了 ${total} 金币。`,
+      agentIds: [],
+      tone: 'amber',
+      source: 'world',
+    });
+    return `卖出了 ${qty} 份${crop.name}，获得 ${total} 金币。`;
+  }
+
+  sellAllProduce(): string {
+    const garden = this.player.garden;
+    let count = 0;
+    let total = 0;
+    for (const crop of CROPS) {
+      const qty = garden.produce[crop.id] ?? 0;
+      if (qty <= 0) continue;
+      garden.produce[crop.id] = 0;
+      this.player.coins += qty * crop.sellPrice;
+      garden.totalEarned += qty * crop.sellPrice;
+      count += qty;
+      total += qty * crop.sellPrice;
+    }
+    if (count === 0) throw new Error('收成篮是空的，先去照看菜畦吧');
+    this.pushEvent({
+      at: this.now,
+      type: 'garden',
+      title: `${this.player.name}把 ${count} 份收成送到了镇上`,
+      text: `小食堂和面包房分掉了这些新鲜收成，换来 ${total} 金币。`,
+      agentIds: [],
+      tone: 'amber',
+      source: 'world',
+    });
+    return `把 ${count} 份收成卖给了镇上的小食堂，获得 ${total} 金币。`;
+  }
+
+  unlockPlot(plotId: string): string {
+    const garden = this.player.garden;
+    const plot = this.gardenPlotOrThrow(plotId);
+    if (plot.unlocked) throw new Error('这块菜畦已经开垦过了');
+    const nextPlot = garden.plots.filter((item) => !item.unlocked).sort((a, b) => a.index - b.index)[0];
+    if (!nextPlot || nextPlot.id !== plot.id) throw new Error('先开垦前一块菜畦吧');
+    const cost = nextUnlockCost(garden);
+    if (cost == null) throw new Error('小院的菜畦已经全部开垦好了');
+    if (this.player.coins < cost) {
+      throw new Error(`开垦这块菜畦需要 ${cost} 金币，还差 ${cost - this.player.coins} 金币。`);
+    }
+    this.player.coins -= cost;
+    plot.unlocked = true;
+    garden.unlockedCount++;
+    this.pushEvent({
+      at: this.now,
+      type: 'garden',
+      title: '小院扩建 · 新菜畦开垦好了',
+      text: `第 ${garden.unlockedCount} 块菜畦翻开了新土。${nextUnlockCost(garden) != null ? `下一块需要 ${nextUnlockCost(garden)} 金币。` : '六块菜畦都归小满啦。'}`,
+      agentIds: [],
+      tone: 'amber',
+      source: 'world',
+    });
+    return `新菜畦开垦好了（${garden.unlockedCount}/${garden.plots.length}）。`;
+  }
+
+  fulfillGardenOrder(): string {
+    const garden = this.player.garden;
+    const order = garden.order;
+    if (!order) throw new Error('现在没有小院订单，睡一觉等镇民来敲门吧');
+    if (order.fulfilled) throw new Error('这份订单已经交付了，明早会有新的订单');
+    const crop = CROP_BY_ID[order.cropId];
+    const have = garden.produce[order.cropId] ?? 0;
+    if (have < order.quantity) {
+      throw new Error(`还差 ${order.quantity - have} 份${crop.name}。先去菜畦里收获吧。`);
+    }
+    garden.produce[order.cropId] = have - order.quantity;
+    const coinReward = crop.sellPrice * order.quantity + order.bonus;
+    this.player.coins += coinReward;
+    garden.totalEarned += coinReward;
+    garden.ordersCompleted++;
+    order.fulfilled = true;
+    const resident = this.residents.find((r) => r.id === order.residentId);
+    if (resident) {
+      const rel = (this.player.relationships[resident.id] ??= { affinity: 6, familiarity: 4 });
+      rel.affinity = clamp(rel.affinity + 4, -100, 100);
+      rel.familiarity = clamp(rel.familiarity + 2, 0, 100);
+      rel.lastAt = this.now;
+      this.addMemory(resident, {
+        kind: 'conversation',
+        text: `${this.player.name}送来了 ${order.quantity} 份自己种的${crop.name}，说是小院今天的收成。`,
+        importance: 2,
+      });
+      resident.thought = `${this.player.name}种的${crop.name}，比镇上买来的多了一点阳光的味道。`;
+    }
+    this.pushEvent({
+      at: this.now,
+      type: 'garden',
+      title: `${order.residentName}收到了小满的${crop.name}`,
+      text: `${order.quantity} 份带着晨露的${crop.name}换来 ${coinReward} 金币与一份好感。明早会有一张新的小院订单。`,
+      agentIds: resident ? [resident.id] : [],
+      tone: 'amber',
+      source: 'world',
+    });
+    return `交付了 ${order.quantity} 份${crop.name}，获得 ${coinReward} 金币；${order.residentName}的好感 +4。`;
+  }
+
   /**
    * Put the day to bed: advance the autonomous town to the next 07:00,
    * deliver a fresh daily errand and wake at the newsroom doorstep.
@@ -514,6 +758,7 @@ export class World implements PlannerWorld {
   sleepToNextMorning(): { day: number; now: number; task: PlayerTask } {
     this.playerInputX = 0;
     this.playerInputY = 0;
+    const rainAtBedtime = this.weather === 'rain';
     const base = Math.floor(this.now / 1440) * 1440;
     let nextMorning = base + 7 * 60;
     if (nextMorning <= this.now) nextMorning += 1440;
@@ -530,6 +775,28 @@ export class World implements PlannerWorld {
     this.player.sleepCount++;
     this.player.talkedToday = [];
     this.player.task = this.makeDailyTask(this.player.sleepCount);
+    if (!this.player.garden.order || this.player.garden.order.fulfilled) {
+      this.player.garden.order = this.makeGardenOrder(this.player.garden.ordersCompleted);
+    }
+    // Crops only grow through a watered night. A rainy bedtime waters the
+    // whole garden for free, so a wet evening is a small gift.
+    const garden = this.player.garden;
+    let grew = 0;
+    let ready = 0;
+    for (const plot of garden.plots) {
+      if (!plot.unlocked || !plot.cropId) {
+        plot.watered = false;
+        continue;
+      }
+      const crop = CROP_BY_ID[plot.cropId];
+      if (plot.watered || rainAtBedtime) {
+        const before = plot.stage;
+        plot.stage = Math.min(crop.growDays, plot.stage + 1);
+        if (plot.stage > before) grew++;
+      }
+      plot.watered = false;
+      if (plot.stage >= crop.growDays) ready++;
+    }
     const day = dayIndexOf(this.now) + 1;
     this.pushEvent({
       at: this.now,
@@ -540,6 +807,19 @@ export class World implements PlannerWorld {
       tone: 'amber',
       source: 'world',
     });
+    if (grew > 0 || ready > 0) {
+      this.pushEvent({
+        at: this.now,
+        type: 'garden',
+        title: ready > 0 ? `小院晨光 · ${ready} 块菜畦熟了` : '小院晨光 · 菜苗悄悄长高了',
+        text:
+          (rainAtBedtime ? '夜里下过雨，菜畦喝了个饱。' : '昨晚浇过水的菜畦，今早都精神了一点。') +
+          (ready > 0 ? ' 成熟的收成在等你。' : ''),
+        agentIds: [],
+        tone: 'green',
+        source: 'world',
+      });
+    }
     return { day, now: this.now, task: { ...this.player.task } };
   }
 
@@ -588,6 +868,9 @@ export class World implements PlannerWorld {
     this.player.talkedToday ??= [];
     this.player.sleepCount ??= 0;
     this.player.coins ??= 0;
+    if (!this.player.garden) this.player.garden = createInitialGarden();
+    this.player.garden.ordersCompleted ??= 0;
+    if (!this.player.garden.order) this.player.garden.order = this.makeGardenOrder(this.player.garden.ordersCompleted);
     this.conversations = data.conversations ?? 0;
     this.stepsTotal = data.stepsTotal ?? 0;
     this.eventSeq = data.eventSeq ?? 0;
@@ -1171,6 +1454,13 @@ export class World implements PlannerWorld {
       ),
       talkedToday: [...this.player.talkedToday],
       task: this.player.task ? { ...this.player.task } : null,
+      garden: {
+        ...this.player.garden,
+        plots: this.player.garden.plots.map((plot) => ({ ...plot })),
+        seeds: { ...this.player.garden.seeds },
+        produce: { ...this.player.garden.produce },
+        harvestCount: { ...this.player.garden.harvestCount },
+      },
     };
 
     return {

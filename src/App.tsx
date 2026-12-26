@@ -9,6 +9,7 @@ import { api } from './api';
 import { EchoMusic } from './audio/music';
 import { DialogueBox, type DialogueViewState } from './components/DialogueBox';
 import { EventFeed } from './components/EventFeed';
+import { GardenModal } from './components/GardenModal';
 import { BrandMark, Header } from './components/Header';
 import { NewspaperModal, SettingsModal, SleepModal } from './components/Modals';
 import { PerformancePanel } from './components/PerformancePanel';
@@ -16,8 +17,9 @@ import { ResidentDetail } from './components/ResidentDetail';
 import { ResidentList } from './components/ResidentList';
 import { TownCanvas } from './components/TownCanvas';
 import { eventIcon, formatEventTime } from './utils';
+import { CROP_BY_ID } from '../shared/farming';
 
-type ModalKind = 'newspaper' | 'settings' | 'sleep' | null;
+type ModalKind = 'newspaper' | 'settings' | 'sleep' | 'garden' | null;
 type ToastKind = 'info' | 'error';
 type CameraMode = 'player' | 'town';
 
@@ -62,6 +64,7 @@ export default function App() {
     }
   });
   const [musicStarted, setMusicStarted] = useState(false);
+  const [dayCurtain, setDayCurtain] = useState<{ day: number; ready: number } | null>(null);
 
   const lastNonZeroSpeed = useRef(1);
   const toastTimer = useRef<number | null>(null);
@@ -243,6 +246,12 @@ export default function App() {
       musicRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!dayCurtain) return undefined;
+    const timer = window.setTimeout(() => setDayCurtain(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [dayCurtain]);
 
   useEffect(() => {
     musicRef.current?.setMood({ night: musicNight, rain: musicRain, festival: musicFestival });
@@ -449,7 +458,15 @@ export default function App() {
       setDialogue(null);
       dialogueLock.current = false;
       setCameraMode('player');
-      showToast(`第 ${result.day} 天开始了。今日委托：${result.task.title}。`);
+      const readyCount = result.snapshot.player.garden.plots.filter(
+        (plot) => plot.unlocked && plot.cropId && plot.stage >= CROP_BY_ID[plot.cropId].growDays,
+      ).length;
+      setDayCurtain({ day: result.day, ready: readyCount });
+      showToast(
+        readyCount > 0
+          ? `第 ${result.day} 天开始了。小院里有 ${readyCount} 块菜畦熟了，今日委托：${result.task.title}。`
+          : `第 ${result.day} 天开始了。今日委托：${result.task.title}。`,
+      );
     } catch (err) {
       setSleepError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -484,6 +501,12 @@ export default function App() {
         if (modal || dialogueRef.current) return;
         event.preventDefault();
         setCameraMode((mode) => (mode === 'player' ? 'town' : 'player'));
+        return;
+      }
+      if (event.code === 'KeyG') {
+        if (modal || dialogueRef.current) return;
+        event.preventDefault();
+        setModal('garden');
         return;
       }
       if (modal || dialogueRef.current) return;
@@ -572,6 +595,9 @@ export default function App() {
   const map = bootstrap.map;
   const player = snapshot.player;
   const task = player.task;
+  const gardenReady = player.garden.plots.filter(
+    (plot) => plot.unlocked && plot.cropId && plot.stage >= CROP_BY_ID[plot.cropId].growDays,
+  ).length;
   const dialogueResident = dialogue ? snapshot.residents.find((r) => r.id === dialogue.residentId) ?? null : null;
 
   return (
@@ -580,10 +606,15 @@ export default function App() {
         snapshot={snapshot}
         speedBusy={speedBusy || dialogueOpen}
         hasUnreadPaper={hasUnreadPaper}
+        gardenReady={gardenReady}
         musicOn={musicOn}
         musicStarted={musicStarted}
         onSpeed={(speed) => void handleSpeed(speed)}
         onNewspaper={handleNewspaper}
+        onGarden={() => {
+          if (dialogue) return;
+          setModal('garden');
+        }}
         onSleep={() => {
           if (dialogue) return;
           setSleepError(null);
@@ -646,7 +677,7 @@ export default function App() {
               onSelect={setSelectedId}
             />
             <div className="stage-controls-hint">
-              WASD / 方向键 移动 <span>·</span> E 交谈 <span>·</span> V 视角 <span>·</span> 空格暂停
+              WASD / 方向键 移动 <span>·</span> E 交谈 <span>·</span> G 小院 <span>·</span> V 视角 <span>·</span> 空格暂停
             </div>
 
             {nearestTalkable && !dialogue && !modal && (
@@ -728,6 +759,14 @@ export default function App() {
         <NewspaperModal newspapers={snapshot.newspapers} now={snapshot.now} onClose={() => setModal(null)} />
       )}
       {modal === 'settings' && <SettingsModal snapshot={snapshot} onClose={() => setModal(null)} />}
+      {modal === 'garden' && (
+        <GardenModal
+          snapshot={snapshot}
+          onClose={() => setModal(null)}
+          onSnapshot={setSnapshot}
+          onToast={showToast}
+        />
+      )}
       {modal === 'sleep' && (
         <SleepModal
           snapshot={snapshot}
@@ -741,6 +780,19 @@ export default function App() {
       {toast && (
         <div key={toast.id} className={`toast ${toast.kind === 'error' ? 'toast-error' : ''}`} role="status">
           {toast.text}
+        </div>
+      )}
+      {dayCurtain && (
+        <div className="day-curtain" key={dayCurtain.day} aria-live="polite">
+          <div className="day-curtain-inner">
+            <span className="day-curtain-kicker">A NEW DAY IN ECHO TOWN</span>
+            <h2>第 {dayCurtain.day} 天</h2>
+            <p>
+              {dayCurtain.ready > 0
+                ? `小院里有 ${dayCurtain.ready} 块菜畦熟了。晨露还在叶子上，今天也慢慢过吧。`
+                : '窗外的面包香叫醒了小镇。今天也慢慢过吧。'}
+            </p>
+          </div>
         </div>
       )}
     </div>

@@ -1,12 +1,14 @@
 import {
   TILE,
   type Building,
+  type CropId,
   type MapData,
   type MapProp,
   type Resident,
   type Snapshot,
   type TileKind,
 } from '../../shared/types';
+import { CROP_BY_ID } from '../../shared/farming';
 
 const PI2 = Math.PI * 2;
 
@@ -258,6 +260,8 @@ export class TownRenderer {
 
     this.drawWater(ctx, snapshot, time);
     this.drawFountainSpray(ctx, time);
+    this.drawGarden(ctx, snapshot, time);
+    this.drawAmbientLife(ctx, snapshot, time, night);
 
     if (night > 0.02) {
       ctx.fillStyle = `rgba(15, 24, 57, ${0.48 * night})`;
@@ -801,7 +805,7 @@ export class TownRenderer {
   private drawBuildingLabel(ctx: CanvasRenderingContext2D, b: Building): void {
     const T = this.T;
     const cx = (b.x + b.w / 2) * T;
-    const y = (b.y + b.h) * T + 11;
+    const y = b.id === 'newsroom' ? b.y * T - 7 : (b.y + b.h) * T + 11;
     ctx.save();
     ctx.font = '600 10.5px "Microsoft YaHei","Noto Sans SC",sans-serif';
     const text = b.name;
@@ -1042,6 +1046,397 @@ export class TownRenderer {
   // ---------------------------------------------------------------------------
   // People
   // ---------------------------------------------------------------------------
+
+  // ---------------------------------------------------------------------------
+  // Garden, crops and little ambient life
+  // ---------------------------------------------------------------------------
+
+  private drawGarden(ctx: CanvasRenderingContext2D, snapshot: Snapshot, time: number): void {
+    const T = this.T;
+    const plots = snapshot.player.garden.plots;
+    const frameX = 53 * T + 0.5;
+    const frameY = 29 * T + 0.5;
+    const frameW = 3 * T - 1;
+    const frameH = 2 * T - 1;
+    ctx.save();
+    ctx.fillStyle = 'rgba(20, 15, 12, 0.32)';
+    roundRectPath(ctx, frameX - 3, frameY - 1, frameW + 6, frameH + 7, 7);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(167, 124, 79, 0.9)';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, frameX, frameY, frameW, frameH, 5);
+    ctx.stroke();
+    ctx.restore();
+
+    for (const plot of plots) {
+      const cx = (plot.x + 0.5) * T;
+      const cy = (plot.y + 0.5) * T;
+      const w = 20.5;
+      const h = 19;
+      ctx.save();
+      if (!plot.unlocked) {
+        ctx.fillStyle = '#566240';
+        roundRectPath(ctx, cx - w / 2, cy - h / 2 + 1, w, h, 4);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(190, 190, 116, 0.34)';
+        for (let k = 0; k < 3; k++) {
+          const wx = cx - 6 + k * 6 + Math.sin(k * 4.1 + plot.index) * 1.4;
+          const wy = cy + 4 + (k % 2) * 1.5;
+          ctx.beginPath();
+          ctx.moveTo(wx, wy);
+          ctx.quadraticCurveTo(wx - 1.6, wy - 4, wx - 2.2 + k * 0.5, wy - 6);
+          ctx.quadraticCurveTo(wx + 0.8, wy - 4.5, wx + 0.2, wy);
+          ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(58, 46, 32, 0.4)';
+        ctx.beginPath();
+        ctx.arc(cx + 5, cy - 3, 2.2, 0, PI2);
+        ctx.arc(cx - 4.6, cy - 5, 1.4, 0, PI2);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+
+      const crop = plot.cropId ? CROP_BY_ID[plot.cropId] : null;
+      const ready = crop ? plot.stage >= crop.growDays : false;
+      ctx.fillStyle = plot.watered ? '#4e372b' : '#6d4f38';
+      roundRectPath(ctx, cx - w / 2, cy - h / 2, w, h, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(38, 25, 18, 0.8)';
+      ctx.lineWidth = 1;
+      roundRectPath(ctx, cx - w / 2, cy - h / 2, w, h, 4);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 216, 160, 0.09)';
+      ctx.fillRect(cx - w / 2 + 2, cy - h / 2 + 1.8, w - 4, 2);
+      ctx.strokeStyle = 'rgba(32, 21, 15, 0.25)';
+      ctx.lineWidth = 0.8;
+      for (const dy of [-4, 0, 4]) {
+        ctx.beginPath();
+        ctx.moveTo(cx - w / 2 + 3, cy + dy);
+        ctx.lineTo(cx + w / 2 - 3, cy + dy + 0.3);
+        ctx.stroke();
+      }
+      if (plot.watered) {
+        ctx.fillStyle = 'rgba(158, 217, 219, 0.5)';
+        for (let k = 0; k < 2; k++) {
+          const wx = cx - 6 + k * 8 + Math.sin(time * 1.3 + k + plot.index) * 0.6;
+          const wy = cy - 5 + k * 5;
+          ctx.beginPath();
+          ctx.arc(wx, wy, 0.75, 0, PI2);
+          ctx.fill();
+        }
+      }
+      if (plot.cropId) {
+        const cropId = plot.cropId;
+        this.drawCropArt(ctx, cropId, plot.stage, cx, cy + 4, time, plot.index);
+        if (ready) {
+          const twinkle = 0.55 + Math.sin(time * 3.2 + plot.index * 1.7) * 0.35;
+          ctx.save();
+          ctx.globalAlpha = twinkle;
+          ctx.fillStyle = '#ffe6a3';
+          ctx.shadowColor = 'rgba(255, 205, 105, 0.9)';
+          ctx.shadowBlur = 5;
+          const sx = cx + 7.2;
+          const sy = cy - 8.4;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 2.4);
+          ctx.lineTo(sx + 0.9, sy - 0.6);
+          ctx.lineTo(sx + 2.6, sy);
+          ctx.lineTo(sx + 0.9, sy + 0.6);
+          ctx.lineTo(sx, sy + 2.4);
+          ctx.lineTo(sx - 0.9, sy + 0.6);
+          ctx.lineTo(sx - 2.6, sy);
+          ctx.lineTo(sx - 0.9, sy - 0.6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Little hand-painted sign above the beds.
+    ctx.save();
+    const label = '小满的小院';
+    ctx.font = '600 8px "Microsoft YaHei","Noto Sans SC",sans-serif';
+    const tw = ctx.measureText(label).width;
+    const sx = 54.5 * T;
+    const sy = 29 * T - 8;
+    ctx.fillStyle = 'rgba(31, 24, 18, 0.8)';
+    roundRectPath(ctx, sx - tw / 2 - 6, sy - 7, tw + 12, 13.5, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(185, 145, 92, 0.5)';
+    ctx.lineWidth = 0.7;
+    roundRectPath(ctx, sx - tw / 2 - 6, sy - 7, tw + 12, 13.5, 5);
+    ctx.stroke();
+    ctx.fillStyle = '#f2d9a2';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, sx, sy - 0.2);
+    ctx.restore();
+  }
+
+  private drawCropArt(
+    ctx: CanvasRenderingContext2D,
+    cropId: CropId,
+    stage: number,
+    cx: number,
+    cy: number,
+    time: number,
+    seed: number,
+  ): void {
+    const crop = CROP_BY_ID[cropId];
+    const p = clamp(stage / crop.growDays, 0, 1);
+    const ripe = stage >= crop.growDays;
+    const sway = Math.sin(time * 1.8 + cx * 0.13 + seed * 0.9) * (ripe ? 1.05 : 0.75);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (stage <= 0) {
+      ctx.strokeStyle = '#7eaa5f';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 1.5);
+      ctx.quadraticCurveTo(sway * 0.4, -2, sway * 0.6, -5.5);
+      ctx.stroke();
+      ctx.fillStyle = '#8cbd6c';
+      ctx.beginPath();
+      ctx.ellipse(-2.7, -5.5, 2.9, 1.7, -0.5, 0, PI2);
+      ctx.fill();
+      ctx.fillStyle = '#77ab5d';
+      ctx.beginPath();
+      ctx.ellipse(2.5, -5.9, 2.8, 1.6, 0.5, 0, PI2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    const h = 6 + p * 8;
+    ctx.strokeStyle = '#6e9f55';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 1.5);
+    ctx.quadraticCurveTo(sway * 0.35, -h * 0.5, sway * 0.6, -h);
+    ctx.stroke();
+
+    if (cropId === 'radish') {
+      ctx.fillStyle = '#7cb160';
+      for (const [dir, f] of [
+        [-1, 0.9],
+        [1, 0.95],
+        [-0.35, 1.15],
+        [0.4, 1.05],
+      ] as const) {
+        ctx.save();
+        ctx.translate(sway * 0.25, -5.2);
+        ctx.rotate(dir * 0.45 + sway * 0.05);
+        ctx.beginPath();
+        ctx.ellipse(dir * 3.8, -4 * f, 4.9 * f, 2.15, dir * 0.12, 0, PI2);
+        ctx.fillStyle = dir < 0 ? '#8abd6a' : '#72a75c';
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#f2c8b9';
+      ctx.beginPath();
+      ctx.ellipse(0, -0.6, 5.2, 5.5, 0, 0, PI2);
+      ctx.fill();
+      ctx.fillStyle = '#f9e1d2';
+      ctx.beginPath();
+      ctx.ellipse(-1.8, -1.6, 1.5, 2.9, -0.25, 0, PI2);
+      ctx.fill();
+      ctx.strokeStyle = '#d69587';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, 4.7);
+      ctx.quadraticCurveTo(0.4, 6.2, -0.8, 7);
+      ctx.stroke();
+    } else if (cropId === 'marigold') {
+      ctx.fillStyle = '#74a759';
+      ctx.beginPath();
+      ctx.ellipse(-4.2, -h * 0.55, 4.2, 1.9, -0.5, 0, PI2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(4.1, -h * 0.68, 4.2, 1.9, 0.45, 0, PI2);
+      ctx.fill();
+      if (ripe) {
+        const fx = sway * 0.6;
+        const fy = -h - 1;
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * PI2;
+          ctx.fillStyle = i % 2 === 0 ? '#ffd269' : '#f4b548';
+          ctx.beginPath();
+          ctx.ellipse(fx + Math.cos(a) * 3.1, fy + Math.sin(a) * 3.1, 3.2, 1.9, a, 0, PI2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#b96d28';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 2.15, 0, PI2);
+        ctx.fill();
+        ctx.fillStyle = '#f4d47a';
+        ctx.beginPath();
+        ctx.arc(fx - 0.6, fy - 0.6, 0.7, 0, PI2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#d68f37';
+        ctx.beginPath();
+        ctx.ellipse(sway * 0.6, -h, 2.6, 3.2, 0, 0, PI2);
+        ctx.fill();
+        ctx.fillStyle = '#f2b84f';
+        ctx.beginPath();
+        ctx.ellipse(sway * 0.6 - 0.6, -h - 0.5, 1.25, 1.8, 0, 0, PI2);
+        ctx.fill();
+      }
+    } else if (cropId === 'tomato') {
+      ctx.fillStyle = '#6e9f57';
+      for (const [ox, oy, rx, ry] of [
+        [-4.4, -h * 0.5, 4.5, 2.4],
+        [4.3, -h * 0.62, 4.4, 2.4],
+        [-2.8, -h * 0.9, 3.8, 2.1],
+      ] as const) {
+        ctx.beginPath();
+        ctx.ellipse(ox + sway * 0.3, oy, rx, ry, ox < 0 ? -0.4 : 0.4, 0, PI2);
+        ctx.fillStyle = ox < 0 ? '#75a65a' : '#81b363';
+        ctx.fill();
+      }
+      if (ripe) {
+        for (const [tx, ty, tr] of [
+          [-4.2, -h * 0.56, 2.55],
+          [4.1, -h * 0.68, 2.8],
+          [-1.4, -h * 0.95, 2.35],
+        ] as const) {
+          ctx.fillStyle = '#e75a45';
+          ctx.beginPath();
+          ctx.arc(tx + sway * 0.4, ty, tr, 0, PI2);
+          ctx.fill();
+          ctx.fillStyle = '#ffb095';
+          ctx.beginPath();
+          ctx.arc(tx - 0.75 + sway * 0.4, ty - 0.8, tr * 0.27, 0, PI2);
+          ctx.fill();
+        }
+      } else if (p > 0.45) {
+        ctx.fillStyle = '#a0c374';
+        ctx.beginPath();
+        ctx.arc(-4.2, -h * 0.55, 2.1, 0, PI2);
+        ctx.arc(4.1, -h * 0.66, 2.2, 0, PI2);
+        ctx.fill();
+      }
+    } else if (cropId === 'pumpkin') {
+      ctx.fillStyle = '#73a45b';
+      ctx.beginPath();
+      ctx.ellipse(-4.8, -h * 0.4, 4.6, 2.3, -0.45, 0, PI2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(4.5, -h * 0.55, 4.6, 2.3, 0.45, 0, PI2);
+      ctx.fill();
+      if (ripe) {
+        ctx.fillStyle = '#e48a3e';
+        ctx.beginPath();
+        ctx.ellipse(sway * 0.4, -1.2, 8.4, 6.6, 0, 0, PI2);
+        ctx.fill();
+        ctx.strokeStyle = '#bd6c2d';
+        ctx.lineWidth = 0.9;
+        for (const dx of [-3.6, 0, 3.4]) {
+          ctx.beginPath();
+          ctx.moveTo(dx + sway * 0.4, -7);
+          ctx.quadraticCurveTo(dx * 1.35 + sway * 0.4, -1.2, dx * 0.91 + sway * 0.4, 4.8);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#ffb166';
+        ctx.beginPath();
+        ctx.ellipse(-3.7 + sway * 0.4, -2.8, 1.7, 2.5, -0.25, 0, PI2);
+        ctx.fill();
+        ctx.strokeStyle = '#5c8b47';
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(sway * 0.4, -7.2);
+        ctx.quadraticCurveTo(sway * 0.4 - 1.1, -10, 0.6 + sway * 0.4, -10.5);
+        ctx.stroke();
+      } else {
+        const r = 2.3 + p * 2.5;
+        ctx.fillStyle = p > 0.6 ? '#b7a357' : '#88a958';
+        ctx.beginPath();
+        ctx.ellipse(-1.4 + sway * 0.3, -0.8, r, r * 0.8, 0, 0, PI2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawAmbientLife(ctx: CanvasRenderingContext2D, snapshot: Snapshot, time: number, night: number): void {
+    const T = this.T;
+    const W = this.map.width * T;
+    const H = this.map.height * T;
+    ctx.save();
+
+    // A few butterflies around the sunny spots (never in rain or late at night).
+    if (night < 0.45 && snapshot.weather !== 'rain') {
+      const anchors: Array<[number, number]> = [
+        [19.3, 10.7],
+        [30.3, 23.1],
+        [46.3, 30.4],
+        [18.6, 32.0],
+        [51.9, 29.8],
+      ];
+      const wingColors = ['#f7d777', '#f3a7b6', '#b6c9ff', '#f5bd66', '#d6beff'];
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i]!;
+        const bx = (a[0] + Math.sin(time * 0.36 + i * 1.9) * 1.45 + Math.sin(time * 0.92 + i) * 0.22) * T;
+        const by = (a[1] + Math.cos(time * 0.5 + i * 2.3) * 0.75 + Math.sin(time * 1.3 + i) * 0.1) * T;
+        const flap = 0.45 + Math.abs(Math.sin(time * 9.5 + i * 1.4)) * 0.75;
+        ctx.save();
+        ctx.translate(bx, by - 2);
+        ctx.fillStyle = wingColors[i]!;
+        ctx.globalAlpha = 0.88;
+        ctx.beginPath();
+        ctx.ellipse(-1.9, -0.4, 2.3 * flap + 0.5, 1.7, -0.51, 0, PI2);
+        ctx.ellipse(1.9, -0.4, 2.3 * flap + 0.5, 1.7, 0.51, 0, PI2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(48, 39, 41, 0.65)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 0.6, 1.8, 0, 0, PI2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Chimney smoke from the kitchens and workshops.
+    const smokeBuildings = ['bakery', 'cafe', 'home_south', 'newsroom'];
+    smokeBuildings.forEach((id, i) => {
+      const b = this.map.buildings.find((item) => item.id === id);
+      if (!b) return;
+      const baseX = (b.x + b.w * 0.77) * T;
+      const baseY = (b.y - 0.4) * T;
+      for (let k = 0; k < 4; k++) {
+        const phase = (time * 0.07 + i * 0.19 + k * 0.25) % 1;
+        const px = baseX + Math.sin(time * 0.55 + k * 2.1 + i) * (2 + phase * 8);
+        const py = baseY - phase * 24;
+        const radius = 1.3 + phase * 3.2;
+        ctx.fillStyle = `rgba(237, 226, 210, ${(0.14 * (1 - phase) * (1 - night * 0.4)).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, PI2);
+        ctx.fill();
+      }
+    });
+
+    // Slow drifting petals / tiny leaves across the whole map.
+    for (let i = 0; i < 18; i++) {
+      const seed = hash2(i, 51, 23);
+      const x = (seed * W + time * (3 + (i % 4)) + Math.sin(time * 0.7 + i) * 9) % W;
+      const y = (hash2(i, 12, 5) * H + time * (2.4 + (i % 3) * 1.1) + Math.cos(time * 0.8 + i * 1.3) * 5) % H;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(time * (0.45 + (i % 3) * 0.18) + i);
+      ctx.fillStyle = i % 3 === 0 ? '#e5b56f' : i % 3 === 1 ? '#b7cd83' : '#f0d495';
+      ctx.globalAlpha = night > 0.55 ? 0.17 : 0.32;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 2.3, 0.85, 0, 0, PI2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
 
   private drawResident(
     ctx: CanvasRenderingContext2D,

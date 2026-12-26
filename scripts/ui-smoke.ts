@@ -5,7 +5,7 @@ import { createMap } from '../server/map';
 import { TownGrid } from '../server/pathfinding';
 
 /**
- * EchoTown M2 end-to-end smoke test: real headless Chrome, real keyboard,
+ * EchoTown M3 end-to-end smoke test: real headless Chrome, real keyboard,
  * real WebSocket, real server. It walks the newcomer across town, talks via
  * the local-LLM-capable dialogue box, puts the day to bed and checks the
  * resulting newspaper, music toggle, camera modes and save file.
@@ -139,7 +139,7 @@ try {
   await page.waitForSelector('.resident-row', { timeout: 15_000 });
   await page.waitForTimeout(900);
 
-  console.log('EchoTown M2 UI smoke test');
+  console.log('EchoTown M3 UI smoke test');
   assert((await page.title()).includes('回声镇'), '页面标题包含回声镇');
   assert((await page.locator('.resident-row').count()) === 16, '居民列表显示 16 位居民');
   assert((await page.locator('.town-canvas').count()) === 1, '2D 地图画布已挂载');
@@ -235,6 +235,33 @@ try {
   assert((await snapshot()).speed === beforeTalk.speed, '结束对话后恢复对话前的世界速度');
   console.log(`  dialogue with ${dialogueName}; LLM tag=${llmTag}; greeting=${greeting.slice(0, 36)}...`);
 
+  // ── M3: plant the starter seeds, water them and go to sleep ────────────────
+  await page.locator('.garden-btn').click();
+  await page.waitForSelector('.garden-modal', { timeout: 5000 });
+  await page.waitForTimeout(350);
+  assert((await page.locator('.garden-plot').count()) === 6, '小院弹窗显示六块菜畦');
+  assert((await page.locator('.garden-plot.is-locked').count()) === 2, '初始有两块荒地等待开垦');
+  assert((await page.locator('.garden-plot[data-plot="plot-1"] .seed-pick-btn').count()) === 2, '初始种子袋里有萝卜和金盏花');
+  for (const [plotId, cropId] of [
+    ['plot-1', 'radish'],
+    ['plot-4', 'radish'],
+    ['plot-5', 'radish'],
+    ['plot-2', 'marigold'],
+  ] as const) {
+    await page.locator(`.garden-plot[data-plot="${plotId}"] .seed-pick-btn[data-crop="${cropId}"]`).click();
+    await page.waitForTimeout(260);
+  }
+  await page.locator('.garden-water-all').click();
+  await page.waitForTimeout(420);
+  let gardenState = await snapshot();
+  assert(gardenState.player.garden.plots.filter((p: any) => p.cropId).length === 4, '在弹窗里把四块菜畦都种上了');
+  assert(gardenState.player.garden.plots.filter((p: any) => p.watered).length === 4, '「全部浇水」让四块菜畦都喝饱了水');
+  assert(gardenState.player.garden.seeds.radish === 0 && gardenState.player.garden.seeds.marigold === 0, '播种真实消耗了种子');
+  await page.screenshot({ path: path.join(SHOTS, '13-garden-planted.png') });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(350);
+  assert((await page.locator('.garden-modal').count()) === 0, 'Esc 关闭小院弹窗');
+
   // Inject a rain event via the UI.
   await page.getByRole('button', { name: /来场雨/ }).click();
   await page.waitForTimeout(1500);
@@ -265,6 +292,8 @@ try {
   await page.locator('.sleep-confirm').click();
   await page.waitForSelector('.sleep-modal', { state: 'detached', timeout: 15_000 });
   await page.waitForTimeout(500);
+  assert((await page.locator('.day-curtain').count()) === 1, '新一天有淡入淡出的晨光过场');
+  await page.waitForTimeout(1400);
   const morning = await snapshot();
   assert(morning.now > beforeSleep.now, '睡一觉后模拟时间推进到下一清晨');
   const morningMinute = ((morning.now % 1440) + 1440) % 1440;
@@ -276,6 +305,52 @@ try {
   assert(morning.speed === 1, '醒来后回到 1× 慢生活节奏');
   assert(morning.newspapers.length > 0, '跨过午夜后生成《回声镇日报》');
   assert(morning.events.some((e: any) => e.title.includes('早上好，小满')), '清晨事件流出现新一天问候');
+  assert(morning.player.garden.plots.filter((p: any) => p.cropId && p.stage >= 1).length === 4, '浇过水的菜畦在夜里长大了');
+  assert(morning.player.garden.plots.filter((p: any) => p.cropId === 'radish' && p.stage === 1).length === 3, '三块萝卜地已经成熟');
+  assert(morning.events.some((e: any) => e.type === 'garden' && e.title.includes('小院晨光')), '清晨事件流出现小院生长消息');
+
+  // ── M3: G opens the garden; harvest, sell and reinvest ───────────────────
+  await page.keyboard.press('g');
+  await page.waitForSelector('.garden-modal', { timeout: 5000 });
+  await page.waitForTimeout(450);
+  assert((await page.locator('.garden-plot[data-ready="true"]').count()) === 3, '小院提示三块成熟菜畦');
+  assert((await page.locator('.garden-forecast').innerText()).includes('3 块菜畦成熟'), '预报栏提示今早的收成');
+  await page.screenshot({ path: path.join(SHOTS, '14-garden-mature.png') });
+  for (const plotId of ['plot-1', 'plot-4', 'plot-5']) {
+    await page.locator(`.garden-plot[data-plot="${plotId}"] .garden-btn.is-harvest`).click();
+    await page.waitForTimeout(300);
+  }
+  await page.waitForTimeout(300);
+  let harvested = await snapshot();
+  assert(harvested.player.garden.produce.radish === 3, '收获的萝卜进入收成篮');
+  assert((await page.locator('.garden-basket-row').innerText()).includes('晨露萝卜'), '收成篮展示可出售的收成');
+  await page.screenshot({ path: path.join(SHOTS, '15-garden-harvested.png') });
+  assert((await page.locator('.garden-order').innerText()).includes('玛拉'), '小院订单显示玛拉想要两份晨露萝卜');
+  assert((await page.locator('.garden-order-count').innerText()).includes('2/2'), '收成篮里的萝卜可以交付订单');
+  await page.locator('.garden-order-btn').click();
+  await page.waitForTimeout(500);
+  let delivered = await snapshot();
+  assert(delivered.player.coins === 26, '交付订单得到 18 金币货款加 8 金币加成');
+  assert(delivered.player.garden.ordersCompleted === 1 && delivered.player.garden.order?.fulfilled === true, '订单完成状态被记录');
+  assert(delivered.player.relationships.mara.affinity === 10, '交付订单让玛拉的好感 +4');
+  assert(delivered.player.garden.produce.radish === 1, '交付订单扣除了两份收成');
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(SHOTS, '15b-garden-order.png') });
+  await page.locator('.garden-sell-all').click();
+  await page.waitForTimeout(500);
+  let sold = await snapshot();
+  assert(sold.player.coins === 35, '订单之后剩下的一份萝卜也能卖出 9 金币');
+  assert(sold.player.garden.totalEarned === 35, '累计收成收入包含订单货款与卖出所得');
+  await page.locator('.garden-shop-row', { hasText: '晨露萝卜' }).locator('.garden-buy-btn').click();
+  await page.waitForTimeout(450);
+  sold = await snapshot();
+  assert(sold.player.garden.seeds.radish === 1 && sold.player.coins === 31, '卖出收成后能再买一包萝卜种子');
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SHOTS, '16-garden-reinvested.png') });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(350);
+  assert((await page.locator('.garden-modal').count()) === 0, 'Esc 关闭小院弹窗');
+  console.log(`  garden flow: harvested=${sold.player.garden.totalHarvested}, orders=${sold.player.garden.ordersCompleted}, coins=${sold.player.coins}, seeds=${sold.player.garden.seeds.radish}`);
 
   // The newspaper modal should now show the day-one paper.
   await page.locator('.paper-btn').click();
@@ -329,7 +404,7 @@ try {
   // The autosave file should contain the real player state and morning.
   assert(fs.existsSync(SAVE_PATH), '自动存档 save.json 已写入');
   const saved = JSON.parse(fs.readFileSync(SAVE_PATH, 'utf8'));
-  assert(saved.version === 1 && saved.player?.name === '小满', '存档包含 M2 玩家状态');
+  assert(saved.version === 1 && saved.player?.name === '小满', '存档包含 M3 玩家与菜园状态');
   assert(saved.player.sleepCount >= 1 && Array.isArray(saved.residents) && saved.residents.length === 16, '存档保存了新一天的小镇与 16 位居民');
 
   const finalSnapshot = await snapshot();

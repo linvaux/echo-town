@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express from 'express';
+import express, { type Response } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import type {
   Bootstrap,
   PlayerChoiceOutcome,
   PlayerDialogueSession,
+  CropId,
   Snapshot,
   SystemMetrics,
   WorldEvent,
@@ -29,7 +30,7 @@ import { SEED_BY_ID } from './residents';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = path.join(ROOT, 'data');
 const DIST_DIR = path.join(ROOT, 'dist');
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 
 function loadDotEnv(): void {
   const envPath = path.join(ROOT, '.env');
@@ -351,6 +352,56 @@ app.post('/api/player/sleep', (req, res) => {
   saveWorld();
   broadcastSnapshot();
   res.json({ ok: true, snapshot: makeSnapshot(), day: result.day, task: result.task });
+});
+
+function runGardenAction(res: Response, action: () => string): void {
+  try {
+    const message = action();
+    saveWorld();
+    broadcastSnapshot();
+    res.json({ ok: true, snapshot: makeSnapshot(), message });
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error instanceof Error ? error.message : '小院现在有点忙。' });
+  }
+}
+
+app.post('/api/player/garden/plant', (req, res) => {
+  runGardenAction(res, () =>
+    world.plantCrop(String(req.body?.plotId ?? ''), String(req.body?.cropId ?? '') as CropId),
+  );
+});
+
+app.post('/api/player/garden/water', (req, res) => {
+  const plotId = typeof req.body?.plotId === 'string' ? req.body.plotId : undefined;
+  runGardenAction(res, () => world.waterGarden(plotId));
+});
+
+app.post('/api/player/garden/harvest', (req, res) => {
+  runGardenAction(res, () => world.harvestPlot(String(req.body?.plotId ?? '')));
+});
+
+app.post('/api/player/garden/buy', (req, res) => {
+  runGardenAction(res, () =>
+    world.buySeed(String(req.body?.cropId ?? '') as CropId, Number(req.body?.quantity ?? 1)),
+  );
+});
+
+app.post('/api/player/garden/sell', (req, res) => {
+  runGardenAction(res, () =>
+    world.sellProduce(String(req.body?.cropId ?? '') as CropId, Boolean(req.body?.all)),
+  );
+});
+
+app.post('/api/player/garden/sell-all', (req, res) => {
+  runGardenAction(res, () => world.sellAllProduce());
+});
+
+app.post('/api/player/garden/unlock', (req, res) => {
+  runGardenAction(res, () => world.unlockPlot(String(req.body?.plotId ?? '')));
+});
+
+app.post('/api/player/garden/fulfill', (_req, res) => {
+  runGardenAction(res, () => world.fulfillGardenOrder());
 });
 
 app.post('/api/reset', (req, res) => {

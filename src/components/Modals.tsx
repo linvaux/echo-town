@@ -2,8 +2,9 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { LlmStatus, Newspaper, Snapshot } from '../../shared/types';
 import { api } from '../api';
 import { dayOf } from '../utils';
+import { CROP_BY_ID } from '../../shared/farming';
 
-function ModalShell({
+export function ModalShell({
   children,
   onClose,
   className = '',
@@ -357,6 +358,21 @@ export function SleepModal({
   const p = snapshot.player;
   const task = p.task;
   const day = dayOf(snapshot.now);
+  const planted = p.garden.plots.filter((plot) => plot.unlocked && plot.cropId);
+  const watered = planted.filter((plot) => plot.watered);
+  const willBeReady = planted.filter((plot) => {
+    const crop = CROP_BY_ID[plot.cropId!];
+    if (plot.stage >= crop.growDays) return false;
+    return (plot.watered || snapshot.weather === 'rain') && plot.stage + 1 >= crop.growDays;
+  }).length;
+  const gardenNote =
+    planted.length === 0
+      ? '小院还空着。明早可以撒下第一把种子。'
+      : snapshot.weather === 'rain'
+        ? `今晚有雨，${planted.length} 块菜畦会自己喝饱水${willBeReady > 0 ? `，明早会有 ${willBeReady} 块成熟` : ''}。`
+        : willBeReady > 0
+          ? `小院有 ${willBeReady} 块菜畦会在明早成熟，露水正等着它们。`
+          : `小院有 ${planted.length} 块菜畦，其中 ${watered.length} 块已浇水。记得回来看看它们。`;
   return (
     <ModalShell onClose={onClose} className="sleep-modal">
       <div className="sleep-moon">☾</div>
@@ -381,6 +397,7 @@ export function SleepModal({
         </div>
       </div>
       {task && !task.done && <p className="sleep-warning">「{task.title}」还差一点——不过明天会是新的一天。</p>}
+      <p className="sleep-garden-note">🌱 {gardenNote}</p>
       {error && <p className="form-error">{error}</p>}
       <div className="sleep-actions">
         <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>

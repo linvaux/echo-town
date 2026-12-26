@@ -1,4 +1,5 @@
 import type { ChatTopic, PlayerDialogueChoice, Resident } from '../shared/types';
+import { CROPS, CROP_BY_ID } from '../shared/farming';
 import type { World } from './world';
 import { SEED_BY_ID } from './residents';
 import { Rng } from './rng';
@@ -178,9 +179,18 @@ export function buildPlayerDialoguePrompt(world: World, resident: Resident): Arr
     rumor: rumor?.text ?? null,
     recentEventTitles: recentEvents,
   };
+  const readyCount = player.garden.plots.filter(
+    (plot) => plot.unlocked && plot.cropId && plot.stage >= CROP_BY_ID[plot.cropId].growDays,
+  ).length;
+  const harvestedCrops = CROPS.filter((crop) => (player.garden.harvestCount[crop.id] ?? 0) > 0).map((crop) => crop.name);
   const payload = {
     scene,
-    player: { name: player.name, title: player.title },
+    player: {
+      name: player.name,
+      title: player.title,
+      coins: player.coins,
+      garden: { readyCount, harvestedCrops, totalHarvested: player.garden.totalHarvested },
+    },
     resident: {
       id: resident.id,
       name: resident.name,

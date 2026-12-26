@@ -6,10 +6,12 @@ interface Props {
   snapshot: Snapshot;
   speedBusy: boolean;
   hasUnreadPaper: boolean;
+  gardenReady: number;
   musicOn: boolean;
   musicStarted: boolean;
   onSpeed: (speed: number) => void;
   onNewspaper: () => void;
+  onGarden: () => void;
   onSleep: () => void;
   onToggleMusic: () => void;
   onSettings: () => void;
@@ -44,10 +46,12 @@ export function Header({
   snapshot,
   speedBusy,
   hasUnreadPaper,
+  gardenReady,
   musicOn,
   musicStarted,
   onSpeed,
   onNewspaper,
+  onGarden,
   onSleep,
   onToggleMusic,
   onSettings,
@@ -130,6 +134,16 @@ export function Header({
             <span className="header-btn-icon">📰</span>
             <span>日报</span>
             {hasUnreadPaper && <i className="unread-dot" />}
+          </button>
+          <button
+            type="button"
+            className={`header-btn garden-btn ${gardenReady > 0 ? 'has-ready' : ''}`}
+            onClick={onGarden}
+            title={gardenReady > 0 ? `小院里有 ${gardenReady} 份收成等你 (G)` : '打开小满的小院 (G)'}
+          >
+            <span className="header-btn-icon">🏡</span>
+            <span>小院</span>
+            {gardenReady > 0 && <i className="garden-ready-badge">{gardenReady}</i>}
           </button>
           <button type="button" className="header-btn rest-btn" onClick={onSleep} title="结束今天，休息到明早">
             <span className="header-btn-icon">☾</span>

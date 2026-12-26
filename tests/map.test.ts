@@ -48,9 +48,12 @@ describe('EchoTown map', () => {
   it('has water in the park, farm soil and a blocked fountain', () => {
     expect(map.tiles.filter((t) => t === TILE.WATER).length).toBeGreaterThan(15);
     expect(map.tiles.filter((t) => t === TILE.FARM).length).toBe(40);
-    expect(map.extraBlocked.length).toBe(16);
+    expect(map.extraBlocked.length).toBe(22);
     expect(grid.isWalkable(Math.floor(FOUNTAIN.x), Math.floor(FOUNTAIN.y))).toBe(false);
     expect(map.extraBlocked.some((p) => p.x === 30 && p.y === 19)).toBe(true);
+    expect(grid.isWalkable(53, 29)).toBe(false);
+    expect(grid.isWalkable(54, 30)).toBe(false);
+    expect(grid.isWalkable(58, 26)).toBe(true);
   });
 
   it('gives every venue reachable standing spots from the plaza', () => {

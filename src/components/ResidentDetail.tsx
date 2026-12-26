@@ -54,7 +54,11 @@ export function ResidentDetail({ resident, residents, venues }: Props) {
   return (
     <section className="panel inspector" aria-label={`${r.name}的居民档案`}>
       <div className="inspector-head">
-        <Portrait figure={{ ...r }} className="portrait-inspector" />
+        <Portrait
+          figure={{ ...r }}
+          className="portrait-inspector"
+          expression={r.mood >= 68 ? 'happy' : r.mood < 32 ? 'sad' : 'neutral'}
+        />
         <div className="inspector-title">
           <div className="eyebrow">RESIDENT FILE · {r.alias.toUpperCase()}</div>
           <h2>

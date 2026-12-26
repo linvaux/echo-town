@@ -76,6 +76,8 @@ export function eventIcon(type: string): string {
       return '💬';
     case 'player_chat':
       return '🪶';
+    case 'garden':
+      return '🌱';
     case 'weather':
       return '🌧';
     case 'festival':
@@ -99,6 +101,8 @@ export function eventLabel(type: string): string {
       return '闲聊';
     case 'player_chat':
       return '交谈';
+    case 'garden':
+      return '小院';
     case 'weather':
       return '天气';
     case 'festival':

@@ -10,12 +10,22 @@ export interface PortraitFigure {
   name?: string;
 }
 
+export type PortraitExpression = 'neutral' | 'happy' | 'thinking' | 'sad' | 'annoyed';
+
 /**
  * Hand-built SVG bust portrait: every villager gets a consistent warm portrait
  * from just their palette + accessory. No external image assets are required,
  * so a new resident or a newly-created save always looks like part of the town.
  */
-export function Portrait({ figure, className = '' }: { figure: PortraitFigure; className?: string }) {
+export function Portrait({
+  figure,
+  className = '',
+  expression = 'neutral',
+}: {
+  figure: PortraitFigure;
+  className?: string;
+  expression?: PortraitExpression;
+}) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const bg = `portrait-bg-${uid}`;
   const coat = `portrait-coat-${uid}`;
@@ -65,14 +75,73 @@ export function Portrait({ figure, className = '' }: { figure: PortraitFigure; c
         {/* cheeks and face */}
         <ellipse cx="46" cy="65" rx="4.8" ry="2.7" fill="#e79791" opacity=".26" />
         <ellipse cx="74" cy="65" rx="4.8" ry="2.7" fill="#e79791" opacity=".26" />
-        <ellipse cx="51.5" cy="57.5" rx="2.1" ry="2.8" fill={dark} />
-        <ellipse cx="68.5" cy="57.5" rx="2.1" ry="2.8" fill={dark} />
-        <circle cx="52.1" cy="56.7" r="0.75" fill="#fff7e9" />
-        <circle cx="69.1" cy="56.7" r="0.75" fill="#fff7e9" />
-        <path d="M46.5 51.8 Q51 50.1 55.1 52" fill="none" stroke={hair} strokeWidth="1.4" strokeLinecap="round" />
-        <path d="M64.9 52 Q69 50.1 73.5 51.8" fill="none" stroke={hair} strokeWidth="1.4" strokeLinecap="round" />
+        {expression === 'happy' ? (
+          <g fill="none" stroke={dark} strokeWidth="2" strokeLinecap="round">
+            <path d="M48.6 58 Q51.5 54.8 54.4 58" />
+            <path d="M65.6 58 Q68.5 54.8 71.4 58" />
+          </g>
+        ) : (
+          <g opacity={expression === 'sad' ? 0.86 : 1}>
+            <ellipse
+              cx={51.5 + (expression === 'thinking' ? 0.9 : 0)}
+              cy={expression === 'sad' ? 58.2 : 57.5}
+              rx="2.1"
+              ry={expression === 'sad' ? 2.2 : 2.8}
+              fill={dark}
+            />
+            <ellipse
+              cx={68.5 + (expression === 'thinking' ? 0.9 : 0)}
+              cy={expression === 'sad' ? 58.2 : 57.5}
+              rx="2.1"
+              ry={expression === 'sad' ? 2.2 : 2.8}
+              fill={dark}
+            />
+            <circle cx="52.1" cy="56.6" r="0.75" fill="#fff7e9" />
+            <circle cx="69.1" cy="56.6" r="0.75" fill="#fff7e9" />
+          </g>
+        )}
+        {expression === 'annoyed' ? (
+          <g fill="none" stroke={hair} strokeWidth="1.5" strokeLinecap="round">
+            <path d="M46.3 51.4 L55.2 53.5" />
+            <path d="M64.8 53.5 L73.7 51.4" />
+          </g>
+        ) : expression === 'sad' ? (
+          <g fill="none" stroke={hair} strokeWidth="1.3" strokeLinecap="round">
+            <path d="M46.8 51.4 Q51 51.9 55 53.1" />
+            <path d="M65 53.1 Q69 51.9 73.2 51.4" />
+          </g>
+        ) : expression === 'thinking' ? (
+          <g fill="none" stroke={hair} strokeWidth="1.3" strokeLinecap="round">
+            <path d="M46.5 50.6 Q51 48.7 55.2 50.5" />
+            <path d="M64.8 51 Q69 49.4 73.5 51" />
+          </g>
+        ) : (
+          <>
+            <path d="M46.5 51.8 Q51 50.1 55.1 52" fill="none" stroke={hair} strokeWidth="1.4" strokeLinecap="round" />
+            <path d="M64.9 52 Q69 50.1 73.5 51.8" fill="none" stroke={hair} strokeWidth="1.4" strokeLinecap="round" />
+          </>
+        )}
         <path d="M59 61.5 Q60.4 63 61.7 61.6" fill="none" stroke="rgba(120,70,56,.4)" strokeWidth="1.1" strokeLinecap="round" />
-        <path d="M55.2 68.1 Q60 72.5 64.9 68" fill="none" stroke="#7d4742" strokeWidth="1.7" strokeLinecap="round" />
+        {expression === 'happy' ? (
+          <g>
+            <path d="M53.5 67 Q60 74.4 66.5 67 Q60 69.3 53.5 67Z" fill="#7d4742" />
+            <path d="M55.2 68.2 Q60 71.4 64.8 68.2" fill="none" stroke="#f7c9b7" strokeWidth="1.1" strokeLinecap="round" />
+          </g>
+        ) : expression === 'thinking' ? (
+          <path d="M57.4 69 Q60 70.8 62.8 69" fill="none" stroke="#7d4742" strokeWidth="1.6" strokeLinecap="round" />
+        ) : expression === 'sad' ? (
+          <path d="M55.3 70.2 Q60 66.2 64.7 70.2" fill="none" stroke="#7d4742" strokeWidth="1.7" strokeLinecap="round" />
+        ) : expression === 'annoyed' ? (
+          <path d="M55.4 69.5 L64.6 69.5" fill="none" stroke="#7d4742" strokeWidth="1.6" strokeLinecap="round" />
+        ) : (
+          <path d="M55.2 68.1 Q60 72.5 64.9 68" fill="none" stroke="#7d4742" strokeWidth="1.7" strokeLinecap="round" />
+        )}
+        {expression === 'happy' && (
+          <g fill="#ffd983">
+            <path d="M91 39 l1.4 3.1 3.3.4 -2.5 2.3 .7 3.3 -2.9 -1.7 -3 1.7 .7 -3.3 -2.4 -2.3 3.2 -.4Z" opacity=".8" />
+            <circle cx="25" cy="37" r="1.5" opacity=".65" />
+          </g>
+        )}
 
         {/* per-character accessories */}
         {hat === 'glasses' && (

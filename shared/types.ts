@@ -31,6 +31,7 @@ export type EventType =
   | 'system'
   | 'conversation'
   | 'player_chat'
+  | 'garden'
   | 'weather'
   | 'festival'
   | 'rumor'
@@ -146,6 +147,43 @@ export interface PlayerTask {
   done: boolean;
 }
 
+export type CropId = 'radish' | 'marigold' | 'tomato' | 'pumpkin';
+
+export interface GardenPlot {
+  id: string;
+  index: number;
+  x: number;
+  y: number;
+  unlocked: boolean;
+  cropId: CropId | null;
+  /** 0 = freshly planted, growDays = ready to harvest. */
+  stage: number;
+  watered: boolean;
+}
+
+export interface PlayerGarden {
+  plots: GardenPlot[];
+  seeds: Record<CropId, number>;
+  produce: Record<CropId, number>;
+  harvestCount: Record<CropId, number>;
+  totalHarvested: number;
+  totalEarned: number;
+  totalPlanted: number;
+  unlockedCount: number;
+  order: GardenOrder | null;
+  ordersCompleted: number;
+}
+
+export interface GardenOrder {
+  id: string;
+  residentId: string;
+  residentName: string;
+  cropId: CropId;
+  quantity: number;
+  bonus: number;
+  fulfilled: boolean;
+}
+
 /** The human-controlled newcomer. All positions use the same tile space as residents. */
 export interface PlayerState {
   name: string;
@@ -167,6 +205,7 @@ export interface PlayerState {
   talkedToday: string[];
   task: PlayerTask | null;
   sleepCount: number;
+  garden: PlayerGarden;
 }
 
 export interface PlayerDialogueChoice {

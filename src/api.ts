@@ -7,6 +7,13 @@ import type {
   Snapshot,
   WorldEvent,
 } from '../shared/types';
+import type { CropId } from '../shared/types';
+
+export interface GardenActionResult {
+  ok: boolean;
+  snapshot: Snapshot;
+  message?: string;
+}
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -44,6 +51,17 @@ export const api = {
     post<{ ok: boolean; outcome: PlayerChoiceOutcome }>('/api/player/choose', { sessionId, choiceId }),
   playerSleep: () =>
     post<{ ok: boolean; snapshot: Snapshot; day: number; task: PlayerTask }>('/api/player/sleep', { confirm: true }),
+  gardenPlant: (plotId: string, cropId: CropId) =>
+    post<GardenActionResult>('/api/player/garden/plant', { plotId, cropId }),
+  gardenWater: (plotId?: string) =>
+    post<GardenActionResult>('/api/player/garden/water', plotId ? { plotId } : {}),
+  gardenHarvest: (plotId: string) => post<GardenActionResult>('/api/player/garden/harvest', { plotId }),
+  gardenBuy: (cropId: CropId) => post<GardenActionResult>('/api/player/garden/buy', { cropId }),
+  gardenSell: (cropId: CropId, all = false) =>
+    post<GardenActionResult>('/api/player/garden/sell', { cropId, all }),
+  gardenSellAll: () => post<GardenActionResult>('/api/player/garden/sell-all', {}),
+  gardenUnlock: (plotId: string) => post<GardenActionResult>('/api/player/garden/unlock', { plotId }),
+  gardenFulfill: () => post<GardenActionResult>('/api/player/garden/fulfill', {}),
   resetWorld: () => post<{ ok: boolean; snapshot: Snapshot }>('/api/reset', { confirm: true }),
   configureLlm: (payload: { baseUrl: string; model: string; apiKey?: string }) =>
     post<{ ok: boolean; status: LlmStatus }>('/api/llm', payload),

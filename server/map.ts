@@ -1,4 +1,5 @@
 import { TILE, type Building, type MapData, type MapProp, type TileKind, type Vec2, type VenueInfo } from '../shared/types';
+import { GARDEN_TILES } from '../shared/farming';
 
 export const MAP_WIDTH = 60;
 export const MAP_HEIGHT = 36;
@@ -359,6 +360,8 @@ export function createMap(): MapData {
       if (dx * dx + dy * dy <= FOUNTAIN_RADIUS * FOUNTAIN_RADIUS) extraBlocked.push({ x, y });
     }
   }
+  const reservedGarden = new Set(GARDEN_TILES.map((tile) => `${tile.x},${tile.y}`));
+  for (const tile of GARDEN_TILES) extraBlocked.push({ x: tile.x, y: tile.y });
 
   const venues: VenueInfo[] = [
     ...BUILDINGS.map<VenueInfo>((b) => ({
@@ -398,6 +401,7 @@ export function createMap(): MapData {
     const x = Math.floor(rand() * MAP_WIDTH);
     const y = Math.floor(rand() * MAP_HEIGHT);
     if (!isGrass(x, y) || nearBuilding(x, y, 2)) continue;
+    if (reservedGarden.has(`${x},${y}`)) continue;
     if (x >= 47 && y >= 29) {
       // Leave the pond itself clear, but make the park leafy.
       if (tiles[y * MAP_WIDTH + x] !== TILE.GRASS) continue;
@@ -411,6 +415,7 @@ export function createMap(): MapData {
     const x = Math.floor(rand() * MAP_WIDTH);
     const y = Math.floor(rand() * MAP_HEIGHT);
     if (!isGrass(x, y) || nearBuilding(x, y, 1)) continue;
+    if (reservedGarden.has(`${x},${y}`)) continue;
     const type = rand() < 0.55 ? 'bush' : 'planter';
     if (props.some((p) => p.type === type && Math.abs(p.x - (x + 0.5)) < 2 && Math.abs(p.y - (y + 0.5)) < 2)) continue;
     props.push({ type, x: x + 0.5, y: y + 0.5, variant: Math.floor(rand() * 4) });
