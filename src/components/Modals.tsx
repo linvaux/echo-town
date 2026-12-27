@@ -3,6 +3,7 @@ import type { LlmStatus, Newspaper, Snapshot } from '../../shared/types';
 import { api } from '../api';
 import { dayOf } from '../utils';
 import { CROP_BY_ID } from '../../shared/farming';
+import { Portrait } from './Portrait';
 
 export function ModalShell({
   children,
@@ -406,6 +407,56 @@ export function SleepModal({
         <button type="button" className="btn-primary sleep-confirm" onClick={onConfirm} disabled={busy}>
           {busy ? '正在熄灯…' : '☾ 休息到明早'}
         </button>
+      </div>
+    </ModalShell>
+  );
+}
+
+export function MorningLetterModal({ snapshot, onClose }: { snapshot: Snapshot; onClose: () => void }) {
+  const letter = snapshot.player.morningLetter;
+  if (!letter) return null;
+  const sender = snapshot.residents.find((resident) => resident.id === letter.senderId);
+  const order = snapshot.player.garden.order;
+  const orderCrop = order ? CROP_BY_ID[order.cropId] : null;
+  return (
+    <ModalShell onClose={onClose} className="letter-modal">
+      <div className="letter-paper">
+        <div className="letter-topline">
+          <span>ECHO TOWN · MORNING POST</span>
+          <span>第 {letter.day} 天 · 清晨</span>
+        </div>
+        <div className="letter-rule" />
+        <div className="letter-head">
+          {sender && <Portrait figure={{ ...sender }} className="portrait-letter" expression="happy" />}
+          <div>
+            <div className="letter-kicker">枕边多了一张小纸条</div>
+            <h2 className="letter-title">给{snapshot.player.name}的晨间来信</h2>
+            <div className="letter-from">
+              {letter.senderName}
+              {sender ? ` · ${sender.role}` : ''}
+            </div>
+          </div>
+        </div>
+        <div className="letter-body-wrap">
+          <span className="letter-quote-mark">“</span>
+          <p className="letter-body">{letter.text}</p>
+        </div>
+        <div className="letter-sign-row">
+          {letter.source === 'llm' && <span className="letter-ai-tag">✦ 由本地 AI 即兴写下</span>}
+          <span className="letter-signature">—— {letter.senderName}</span>
+        </div>
+        <div className="letter-footer">
+          {order && orderCrop && !order.fulfilled ? (
+            <span>
+              今天的小院订单：<b>{order.residentName}</b> 想换 {order.quantity} 份{orderCrop.name}
+            </span>
+          ) : (
+            <span>今天也慢慢过吧。小院和镇上的灯都会等你。</span>
+          )}
+          <button type="button" className="letter-close-btn" onClick={onClose}>
+            收进日记
+          </button>
+        </div>
       </div>
     </ModalShell>
   );

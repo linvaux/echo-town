@@ -230,7 +230,7 @@ export class TownRenderer {
     // Cozy 2× life-sim camera following the newcomer; the whole-town overview
     // remains available as an optional observer camera.
     const playerPos = this.displayedPosition('player', snapshot.player.x, snapshot.player.y);
-    const targetZoom = this.cameraMode === 'town' ? 1 : 2;
+    const targetZoom = this.cameraMode === 'town' ? 1 : 2.4;
     const targetViewW = canvasW / targetZoom;
     const targetViewH = canvasH / targetZoom;
     let targetX = W / 2;

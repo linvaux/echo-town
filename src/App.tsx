@@ -11,15 +11,14 @@ import { DialogueBox, type DialogueViewState } from './components/DialogueBox';
 import { EventFeed } from './components/EventFeed';
 import { GardenModal } from './components/GardenModal';
 import { BrandMark, Header } from './components/Header';
-import { NewspaperModal, SettingsModal, SleepModal } from './components/Modals';
-import { PerformancePanel } from './components/PerformancePanel';
+import { MorningLetterModal, NewspaperModal, SettingsModal, SleepModal } from './components/Modals';
 import { ResidentDetail } from './components/ResidentDetail';
 import { ResidentList } from './components/ResidentList';
 import { TownCanvas } from './components/TownCanvas';
 import { eventIcon, formatEventTime } from './utils';
 import { CROP_BY_ID } from '../shared/farming';
 
-type ModalKind = 'newspaper' | 'settings' | 'sleep' | 'garden' | null;
+type ModalKind = 'newspaper' | 'settings' | 'sleep' | 'garden' | 'letter' | null;
 type ToastKind = 'info' | 'error';
 type CameraMode = 'player' | 'town';
 
@@ -65,6 +64,9 @@ export default function App() {
   });
   const [musicStarted, setMusicStarted] = useState(false);
   const [dayCurtain, setDayCurtain] = useState<{ day: number; ready: number } | null>(null);
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [pendingLetter, setPendingLetter] = useState(false);
 
   const lastNonZeroSpeed = useRef(1);
   const toastTimer = useRef<number | null>(null);
@@ -83,6 +85,14 @@ export default function App() {
     setToast({ id: Date.now(), text, kind });
     if (toastTimer.current != null) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 3600);
+  }, []);
+
+  const selectResident = useCallback((id: string | null) => {
+    setSelectedId(id);
+    if (id) {
+      setRosterOpen(false);
+      setJournalOpen(true);
+    }
   }, []);
 
   // Initial state fetch.
@@ -254,6 +264,13 @@ export default function App() {
   }, [dayCurtain]);
 
   useEffect(() => {
+    if (!dayCurtain && pendingLetter) {
+      setPendingLetter(false);
+      setModal('letter');
+    }
+  }, [dayCurtain, pendingLetter]);
+
+  useEffect(() => {
     musicRef.current?.setMood({ night: musicNight, rain: musicRain, festival: musicFestival });
   }, [musicNight, musicRain, musicFestival]);
 
@@ -358,6 +375,7 @@ export default function App() {
       session: null,
       chosenChoice: null,
       outcome: null,
+      transcript: [],
     });
     void (async () => {
       try {
@@ -372,7 +390,12 @@ export default function App() {
         const result = await api.playerInteract(residentId);
         setDialogue((prev) =>
           prev && prev.residentId === residentId
-            ? { ...prev, phase: 'choosing', session: result.session }
+            ? {
+                ...prev,
+                phase: 'choosing',
+                session: result.session,
+                transcript: result.transcript ?? [{ speaker: 'npc', text: result.session.greeting }],
+              }
             : prev,
         );
         dialogueLock.current = false;
@@ -406,7 +429,18 @@ export default function App() {
         const result = await api.playerChoose(session.id, choiceId);
         setDialogue((prev) =>
           prev && prev.session?.id === session.id
-            ? { ...prev, phase: 'answered', outcome: result.outcome, chosenChoice: choice }
+            ? {
+                ...prev,
+                phase: 'answered',
+                outcome: result.outcome,
+                chosenChoice: choice,
+                transcript:
+                  result.transcript ?? [
+                    ...prev.transcript,
+                    { speaker: 'player', text: choice.text },
+                    { speaker: 'npc', text: result.outcome.reply },
+                  ],
+              }
             : prev,
         );
         if (result.outcome.taskCompleted) {
@@ -429,7 +463,7 @@ export default function App() {
   function closeDialogue() {
     const current = dialogueRef.current;
     if (!current) return;
-    if (current.phase === 'loading' || current.phase === 'answering') return;
+    if (current.phase === 'loading' || current.phase === 'answering' || current.phase === 'free_answering') return;
     const resume = speedBeforeDialogue.current;
     dialogueLock.current = false;
     setDialogue(null);
@@ -444,6 +478,42 @@ export default function App() {
         .then((result) => setSnapshot((prev) => (prev ? { ...prev, speed: result.speed } : prev)))
         .catch(() => undefined);
     }
+  }
+
+  function handleSay(text: string) {
+    const current = dialogueRef.current;
+    if (!current || current.phase !== 'answered' || !current.session) return;
+    const trimmed = text.trim().slice(0, 220);
+    if (!trimmed) return;
+    const session = current.session;
+    dialogueLock.current = true;
+    setDialogue({ ...current, phase: 'free_answering' });
+    void (async () => {
+      try {
+        const result = await api.playerSay(session.id, trimmed);
+        setDialogue((prev) =>
+          prev && prev.session?.id === session.id
+            ? {
+                ...prev,
+                phase: 'answered',
+                outcome: result.outcome,
+                transcript: result.transcript,
+              }
+            : prev,
+        );
+        if (result.outcome.taskCompleted) {
+          const reward = result.outcome.task?.reward ?? 0;
+          showToast(`今日委托完成 · ${result.outcome.task?.title ?? ''}，获得 ${reward} 金币。`);
+        }
+      } catch (err) {
+        setDialogue((prev) =>
+          prev && prev.session?.id === session.id ? { ...prev, phase: 'answered' } : prev,
+        );
+        showToast(err instanceof Error ? err.message : String(err), 'error');
+      } finally {
+        dialogueLock.current = false;
+      }
+    })();
   }
 
   // ── Sleep / new day ────────────────────────────────────────────────────────
@@ -462,6 +532,7 @@ export default function App() {
         (plot) => plot.unlocked && plot.cropId && plot.stage >= CROP_BY_ID[plot.cropId].growDays,
       ).length;
       setDayCurtain({ day: result.day, ready: readyCount });
+      setPendingLetter(Boolean(result.snapshot.player.morningLetter));
       showToast(
         readyCount > 0
           ? `第 ${result.day} 天开始了。小院里有 ${readyCount} 块菜畦熟了，今日委托：${result.task.title}。`
@@ -510,6 +581,14 @@ export default function App() {
         return;
       }
       if (modal || dialogueRef.current) return;
+      if (event.code === 'Escape') {
+        if (rosterOpen || journalOpen) {
+          event.preventDefault();
+          setRosterOpen(false);
+          setJournalOpen(false);
+        }
+        return;
+      }
       if (event.code === 'Space') {
         event.preventDefault();
         void handleSpeed(snapshot.speed === 0 ? lastNonZeroSpeed.current : 0);
@@ -532,7 +611,7 @@ export default function App() {
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
     };
-  }, [modal, snapshot, speedBusy, nearestTalkable, handleSpeed, syncInput]);
+  }, [modal, snapshot, speedBusy, nearestTalkable, handleSpeed, syncInput, rosterOpen, journalOpen]);
 
   const handleNewspaper = () => {
     if (dialogue) return;
@@ -598,6 +677,7 @@ export default function App() {
   const gardenReady = player.garden.plots.filter(
     (plot) => plot.unlocked && plot.cropId && plot.stage >= CROP_BY_ID[plot.cropId].growDays,
   ).length;
+  const morningLetter = player.morningLetter ?? null;
   const dialogueResident = dialogue ? snapshot.residents.find((r) => r.id === dialogue.residentId) ?? null : null;
 
   return (
@@ -609,6 +689,10 @@ export default function App() {
         gardenReady={gardenReady}
         musicOn={musicOn}
         musicStarted={musicStarted}
+        rosterOpen={rosterOpen}
+        journalOpen={journalOpen}
+        onRoster={() => setRosterOpen((open) => !open)}
+        onJournal={() => setJournalOpen((open) => !open)}
         onSpeed={(speed) => void handleSpeed(speed)}
         onNewspaper={handleNewspaper}
         onGarden={() => {
@@ -630,9 +714,12 @@ export default function App() {
       {!connected && <div className="reconnect-banner">正在重新连接小镇广播…</div>}
 
       <div className="workspace">
-        <aside className="left-rail">
-          <ResidentList residents={snapshot.residents} selectedId={selectedId} onSelect={setSelectedId} />
-          <PerformancePanel snapshot={snapshot} />
+        <aside className={`left-rail rail-drawer ${rosterOpen ? 'is-open' : ''}`} aria-hidden={!rosterOpen}>
+          <div className="rail-drawer-head">
+            <span>ECHO TOWN · 街坊名册</span>
+            <button type="button" onClick={() => setRosterOpen(false)} aria-label="收起名册">✕</button>
+          </div>
+          <ResidentList residents={snapshot.residents} selectedId={selectedId} onSelect={selectResident} />
         </aside>
 
         <main className="stage">
@@ -658,6 +745,16 @@ export default function App() {
                     </b>
                   </span>
                 )}
+                {morningLetter && (
+                  <button
+                    type="button"
+                    className="letter-chip"
+                    onClick={() => setModal('letter')}
+                    title={`${morningLetter.senderName}的晨间来信`}
+                  >
+                    💌 来信
+                  </button>
+                )}
                 <button
                   type="button"
                   className="view-switch"
@@ -674,7 +771,7 @@ export default function App() {
               snapshot={snapshot}
               selectedId={selectedId}
               cameraMode={cameraMode}
-              onSelect={setSelectedId}
+              onSelect={selectResident}
             />
             <div className="stage-controls-hint">
               WASD / 方向键 移动 <span>·</span> E 交谈 <span>·</span> G 小院 <span>·</span> V 视角 <span>·</span> 空格暂停
@@ -698,6 +795,7 @@ export default function App() {
                 resident={dialogueResident}
                 player={snapshot.player}
                 onChoose={handleChoose}
+                onSay={handleSay}
                 onClose={closeDialogue}
               />
             )}
@@ -749,9 +847,13 @@ export default function App() {
           </section>
         </main>
 
-        <aside className="right-rail">
+        <aside className={`right-rail rail-drawer ${journalOpen ? 'is-open' : ''}`} aria-hidden={!journalOpen}>
+          <div className="rail-drawer-head">
+            <span>ECHO TOWN · 街坊与回声</span>
+            <button type="button" onClick={() => setJournalOpen(false)} aria-label="收起街坊与回声">✕</button>
+          </div>
           <ResidentDetail resident={selectedResident} residents={snapshot.residents} venues={map.venues} />
-          <EventFeed snapshot={snapshot} onSelect={setSelectedId} />
+          <EventFeed snapshot={snapshot} onSelect={selectResident} />
         </aside>
       </div>
 
@@ -759,6 +861,9 @@ export default function App() {
         <NewspaperModal newspapers={snapshot.newspapers} now={snapshot.now} onClose={() => setModal(null)} />
       )}
       {modal === 'settings' && <SettingsModal snapshot={snapshot} onClose={() => setModal(null)} />}
+      {modal === 'letter' && morningLetter && (
+        <MorningLetterModal snapshot={snapshot} onClose={() => setModal(null)} />
+      )}
       {modal === 'garden' && (
         <GardenModal
           snapshot={snapshot}

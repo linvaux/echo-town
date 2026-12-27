@@ -6,6 +6,8 @@ import express, { type Response } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import type {
   Bootstrap,
+  DialogueMessage,
+  MorningLetter,
   PlayerChoiceOutcome,
   PlayerDialogueSession,
   CropId,
@@ -19,18 +21,22 @@ import { MetricsSampler } from './metrics';
 import { World, type WorldSave } from './world';
 import type { Resident } from '../shared/types';
 import {
+  buildFallbackPlayerReply,
   buildFallbackPlayerDialogue,
   buildPlayerDialoguePrompt,
+  buildPlayerReplyPrompt,
   parsePlayerDialogueResponse,
+  parsePlayerReplyResponse,
   type PlayerDialoguePack,
 } from './player-dialogue';
+import { buildFallbackMorningLetter, buildMorningLetterPrompt, parseMorningLetterReply } from './morning-letter';
 import { inSleepWindow, minuteOfDay } from './planner';
 import { SEED_BY_ID } from './residents';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = path.join(ROOT, 'data');
+const DATA_DIR = process.env.ECHOTOWN_DATA_DIR ? path.resolve(process.env.ECHOTOWN_DATA_DIR) : path.join(ROOT, 'data');
 const DIST_DIR = path.join(ROOT, 'dist');
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 function loadDotEnv(): void {
   const envPath = path.join(ROOT, '.env');
@@ -62,6 +68,7 @@ const savePath = path.join(DATA_DIR, 'save.json');
 interface StoredPlayerSession {
   session: PlayerDialogueSession;
   chosenChoiceId: string | null;
+  transcript: DialogueMessage[];
 }
 
 const playerSessions = new Map<string, StoredPlayerSession>();
@@ -299,13 +306,14 @@ app.post('/api/player/interact', async (req, res) => {
     choices: pack.choices.map((choice, index) => ({ ...choice, id: `c${index}` })),
     source,
   };
-  playerSessions.set(id, { session, chosenChoiceId: null });
+  const transcript: DialogueMessage[] = [{ speaker: 'npc', text: pack.greeting }];
+  playerSessions.set(id, { session, chosenChoiceId: null, transcript });
   while (playerSessions.size > 64) {
     const first = playerSessions.keys().next().value;
     if (first === undefined) break;
     playerSessions.delete(first);
   }
-  res.json({ ok: true, session });
+  res.json({ ok: true, session, transcript });
 });
 
 app.post('/api/player/choose', (req, res) => {
@@ -334,24 +342,128 @@ app.post('/api/player/choose', (req, res) => {
       familiarity: choice.familiarity,
     });
     stored.chosenChoiceId = choiceId;
+    stored.transcript.push(
+      { speaker: 'player', text: choice.text },
+      { speaker: 'npc', text: choice.reply },
+    );
     saveWorld();
     broadcastSnapshot();
-    res.json({ ok: true, outcome });
+    res.json({ ok: true, outcome, transcript: stored.transcript });
   } catch (error) {
     res.status(400).json({ ok: false, error: error instanceof Error ? error.message : '对话没有成功。' });
   }
 });
 
-app.post('/api/player/sleep', (req, res) => {
+app.post('/api/player/dialogue/say', async (req, res) => {
+  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
+  const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  const stored = playerSessions.get(sessionId);
+  if (!stored) {
+    res.status(404).json({ ok: false, error: '这段对话已经飘走了，再和TA打个招呼吧。' });
+    return;
+  }
+  if (!stored.chosenChoiceId) {
+    res.status(409).json({ ok: false, error: '先从三个回应里选一句，再接着说点什么吧。' });
+    return;
+  }
+  if (rawText.length < 1) {
+    res.status(400).json({ ok: false, error: '想说什么，先写下来吧。' });
+    return;
+  }
+  const text = rawText.slice(0, 220);
+  const resident = world.residents.find((r) => r.id === stored.session.residentId);
+  if (!resident) {
+    res.status(404).json({ ok: false, error: '找不到这位居民' });
+    return;
+  }
+  const history: DialogueMessage[] = [...stored.transcript, { speaker: 'player', text }];
+  let pack = buildFallbackPlayerReply(world, resident);
+  let source: 'llm' | 'rules' = 'rules';
+  if (llm.getStatus().ready) {
+    try {
+      const raw = await llm.chat(buildPlayerReplyPrompt(world, resident, history), {
+        temperature: 0.8,
+        maxTokens: 240,
+        timeoutMs: 15_000,
+      });
+      const parsed = parsePlayerReplyResponse(raw);
+      if (parsed) {
+        pack = parsed;
+        source = 'llm';
+      } else {
+        console.warn(
+          `[player-dialogue] invalid free-reply JSON for ${resident.name}; using fallback. Raw: ${raw.slice(0, 400)}`,
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `[player-dialogue] LLM unavailable for free reply to ${resident.name}:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+  try {
+    const outcome: PlayerChoiceOutcome = {
+      ...world.recordPlayerInteraction(resident.id, {
+        text,
+        reply: pack.reply,
+        topic: '自由交谈',
+        affinity: pack.affinity,
+        familiarity: pack.familiarity,
+      }),
+      source,
+    };
+    stored.transcript.push(
+      { speaker: 'player', text },
+      { speaker: 'npc', text: pack.reply },
+    );
+    if (stored.transcript.length > 24) stored.transcript = stored.transcript.slice(-24);
+    saveWorld();
+    broadcastSnapshot();
+    res.json({ ok: true, outcome, transcript: stored.transcript });
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error instanceof Error ? error.message : '这句话没有说出口。' });
+  }
+});
+
+async function composeMorningLetter(): Promise<MorningLetter> {
+  const fallback = buildFallbackMorningLetter(world);
+  if (!llm.getStatus().ready) return fallback;
+  const sender = world.residents.find((resident) => resident.id === fallback.senderId);
+  if (!sender) return fallback;
+  try {
+    const raw = await llm.chat(buildMorningLetterPrompt(world, sender), {
+      temperature: 0.82,
+      maxTokens: 220,
+      timeoutMs: 8000,
+    });
+    const text = parseMorningLetterReply(raw);
+    if (!text) {
+      console.warn(`[morning-letter] invalid letter JSON for ${sender.name}; using fallback. Raw: ${raw.slice(0, 300)}`);
+      return fallback;
+    }
+    return { ...fallback, text, source: 'llm' };
+  } catch (error) {
+    console.warn(
+      '[morning-letter] LLM unavailable; using fallback:',
+      error instanceof Error ? error.message : error,
+    );
+    return fallback;
+  }
+}
+
+app.post('/api/player/sleep', async (req, res) => {
   if (req.body?.confirm !== true) {
     res.status(400).json({ ok: false, error: '休息需要 confirm: true' });
     return;
   }
   playerSessions.clear();
   const result = world.sleepToNextMorning();
+  const letter = await composeMorningLetter();
+  world.player.morningLetter = letter;
   saveWorld();
   broadcastSnapshot();
-  res.json({ ok: true, snapshot: makeSnapshot(), day: result.day, task: result.task });
+  res.json({ ok: true, snapshot: makeSnapshot(), day: result.day, task: result.task, letter });
 });
 
 function runGardenAction(res: Response, action: () => string): void {

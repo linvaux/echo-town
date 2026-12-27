@@ -206,6 +206,7 @@ export interface PlayerState {
   task: PlayerTask | null;
   sleepCount: number;
   garden: PlayerGarden;
+  morningLetter: MorningLetter | null;
 }
 
 export interface PlayerDialogueChoice {
@@ -236,6 +237,26 @@ export interface PlayerChoiceOutcome {
   coins: number;
   taskCompleted: boolean;
   task: PlayerTask | null;
+  source?: 'llm' | 'rules';
+}
+
+export interface DialogueMessage {
+  speaker: 'player' | 'npc';
+  text: string;
+}
+
+export interface PlayerDialogueReplyResult {
+  ok: boolean;
+  outcome: PlayerChoiceOutcome;
+  transcript: DialogueMessage[];
+}
+
+export interface MorningLetter {
+  day: number;
+  senderId: string;
+  senderName: string;
+  text: string;
+  source: 'llm' | 'rules';
 }
 
 export interface Building {

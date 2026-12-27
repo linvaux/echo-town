@@ -233,6 +233,7 @@ export class World implements PlannerWorld {
       task: this.makeDailyTask(0),
       sleepCount: 0,
       garden: createInitialGarden(),
+      morningLetter: null,
     };
     this.player.garden.order = this.makeGardenOrder(0);
   }
@@ -871,6 +872,7 @@ export class World implements PlannerWorld {
     if (!this.player.garden) this.player.garden = createInitialGarden();
     this.player.garden.ordersCompleted ??= 0;
     if (!this.player.garden.order) this.player.garden.order = this.makeGardenOrder(this.player.garden.ordersCompleted);
+    this.player.morningLetter ??= null;
     this.conversations = data.conversations ?? 0;
     this.stepsTotal = data.stepsTotal ?? 0;
     this.eventSeq = data.eventSeq ?? 0;

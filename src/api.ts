@@ -1,8 +1,11 @@
 import type {
   Bootstrap,
+  DialogueMessage,
   LlmStatus,
+  MorningLetter,
   PlayerChoiceOutcome,
   PlayerDialogueSession,
+  PlayerDialogueReplyResult,
   PlayerTask,
   Snapshot,
   WorldEvent,
@@ -46,11 +49,13 @@ export const api = {
   injectEvent: (type: 'rain' | 'festival' | 'rumor', targetId?: string) =>
     post<{ ok: boolean; event: WorldEvent }>('/api/inject', { type, targetId }),
   playerInteract: (residentId: string) =>
-    post<{ ok: boolean; session: PlayerDialogueSession }>('/api/player/interact', { residentId }),
+    post<{ ok: boolean; session: PlayerDialogueSession; transcript?: DialogueMessage[] }>('/api/player/interact', { residentId }),
   playerChoose: (sessionId: string, choiceId: string) =>
-    post<{ ok: boolean; outcome: PlayerChoiceOutcome }>('/api/player/choose', { sessionId, choiceId }),
+    post<{ ok: boolean; outcome: PlayerChoiceOutcome; transcript?: DialogueMessage[] }>('/api/player/choose', { sessionId, choiceId }),
+  playerSay: (sessionId: string, text: string) =>
+    post<PlayerDialogueReplyResult>('/api/player/dialogue/say', { sessionId, text }),
   playerSleep: () =>
-    post<{ ok: boolean; snapshot: Snapshot; day: number; task: PlayerTask }>('/api/player/sleep', { confirm: true }),
+    post<{ ok: boolean; snapshot: Snapshot; day: number; task: PlayerTask; letter: MorningLetter }>('/api/player/sleep', { confirm: true }),
   gardenPlant: (plotId: string, cropId: CropId) =>
     post<GardenActionResult>('/api/player/garden/plant', { plotId, cropId }),
   gardenWater: (plotId?: string) =>

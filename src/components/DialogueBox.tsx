@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type {
+  DialogueMessage,
   PlayerChoiceOutcome,
   PlayerDialogueChoice,
   PlayerDialogueSession,
@@ -9,7 +10,7 @@ import type {
 import { moodInfo } from '../utils';
 import { Portrait, type PortraitExpression } from './Portrait';
 
-export type DialoguePhase = 'loading' | 'choosing' | 'answering' | 'answered';
+export type DialoguePhase = 'loading' | 'choosing' | 'answering' | 'answered' | 'free_answering';
 
 export interface DialogueViewState {
   residentId: string;
@@ -17,6 +18,7 @@ export interface DialogueViewState {
   session: PlayerDialogueSession | null;
   chosenChoice: PlayerDialogueChoice | null;
   outcome: PlayerChoiceOutcome | null;
+  transcript: DialogueMessage[];
 }
 
 interface Props {
@@ -24,23 +26,42 @@ interface Props {
   resident: Resident;
   player: PlayerState;
   onChoose: (choiceId: string) => void;
+  onSay: (text: string) => void;
   onClose: () => void;
 }
 
-export function DialogueBox({ state, resident, player, onChoose, onClose }: Props) {
+export function DialogueBox({ state, resident, player, onChoose, onSay, onClose }: Props) {
   const { phase, session, chosenChoice, outcome } = state;
-  const busy = phase === 'loading' || phase === 'answering';
+  const [draft, setDraft] = useState('');
+  const busy = phase === 'loading' || phase === 'answering' || phase === 'free_answering';
   const relationship = player.relationships[resident.id];
   const mood = moodInfo(resident.mood);
+  const transcript =
+    state.transcript.length > 0
+      ? state.transcript
+      : session && chosenChoice && outcome
+        ? [
+            { speaker: 'npc' as const, text: session.greeting },
+            { speaker: 'player' as const, text: chosenChoice.text },
+            { speaker: 'npc' as const, text: outcome.reply },
+          ]
+        : [];
+
   let portraitExpression: PortraitExpression = resident.mood >= 66 ? 'happy' : resident.mood < 32 ? 'sad' : 'neutral';
-  if (phase === 'loading' || phase === 'answering') portraitExpression = 'thinking';
+  if (phase === 'loading' || phase === 'answering' || phase === 'free_answering') portraitExpression = 'thinking';
   if (phase === 'answered' && outcome) {
     portraitExpression =
       outcome.affinityDelta < 0 ? 'annoyed' : outcome.affinityDelta > 0 ? 'happy' : 'neutral';
   }
 
   useEffect(() => {
+    setDraft('');
+  }, [phase, resident.id]);
+
+  useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (busy) return;
       if (event.code === 'Escape') {
         event.preventDefault();
@@ -68,6 +89,14 @@ export function DialogueBox({ state, resident, player, onChoose, onClose }: Prop
 
   const earned = outcome?.taskCompleted && outcome.task ? outcome.task.reward : 0;
 
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || busy) return;
+    setDraft('');
+    onSay(text);
+  }
+
   return (
     <section
       className={`dialogue-box phase-${phase}`}
@@ -93,7 +122,7 @@ export function DialogueBox({ state, resident, player, onChoose, onClose }: Prop
                 {relationshipInfoText(relationship.affinity)} · {Math.round(relationship.affinity)}
               </span>
             )}
-            {session?.source === 'llm' && <span className="dialogue-llm-tag">✦ LLM 即兴</span>}
+            {session?.source === 'llm' && <span className="dialogue-llm-tag">✦ AI 即兴</span>}
             <button
               type="button"
               className="dialogue-close"
@@ -118,22 +147,24 @@ export function DialogueBox({ state, resident, player, onChoose, onClose }: Prop
 
         {phase !== 'loading' && session && (
           <>
-            <p className="dialogue-greeting">“{session.greeting}”</p>
-
             {phase === 'choosing' && (
-              <div className="dialogue-choices" role="group" aria-label="选择你想说的话">
-                {session.choices.map((choice, index) => (
-                  <button
-                    type="button"
-                    key={choice.id}
-                    className="dialogue-choice"
-                    onClick={() => onChoose(choice.id)}
-                  >
-                    <span className="choice-key">{index + 1}</span>
-                    <span>{choice.text}</span>
-                  </button>
-                ))}
-              </div>
+              <>
+                <p className="dialogue-greeting">“{session.greeting}”</p>
+                <div className="dialogue-choices" role="group" aria-label="选择你想说的话">
+                  {session.choices.map((choice, index) => (
+                    <button
+                      type="button"
+                      key={choice.id}
+                      className="dialogue-choice"
+                      onClick={() => onChoose(choice.id)}
+                    >
+                      <span className="choice-key">{index + 1}</span>
+                      <span>{choice.text}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="dialogue-free-hint">选一句回应就能继续聊；聊完之后，还可以用自己的话接着说。</div>
+              </>
             )}
 
             {phase === 'answering' && chosenChoice && (
@@ -149,27 +180,60 @@ export function DialogueBox({ state, resident, player, onChoose, onClose }: Prop
               </div>
             )}
 
-            {phase === 'answered' && chosenChoice && outcome && (
+            {(phase === 'answered' || phase === 'free_answering') && (
               <>
-                <div className="dialogue-history">
-                  <p className="dialogue-player-line">
-                    <span>你</span>“{chosenChoice.text}”
-                  </p>
-                  <p className="dialogue-npc-line">
-                    <span>{resident.name}</span>“{outcome.reply}”
-                  </p>
+                <div className="dialogue-chat-log" aria-live="polite">
+                  {transcript.map((message, index) => (
+                    <p
+                      key={`${index}-${message.speaker}`}
+                      className={`dialogue-chat-line ${message.speaker === 'player' ? 'dialogue-player-line' : 'dialogue-npc-line'}`}
+                    >
+                      <span>{message.speaker === 'player' ? '你' : resident.name}</span>“{message.text}”
+                    </p>
+                  ))}
                 </div>
-                <div className="dialogue-footer">
-                  <div className="dialogue-effects">
-                    <span className="effect-chip is-warm">好感 +{outcome.affinityDelta}</span>
-                    <span className="effect-chip is-mint">熟识 +{outcome.familiarityDelta}</span>
-                    {earned > 0 && <span className="effect-chip is-gold">今日委托完成 · +{earned} 金币</span>}
+
+                {phase === 'free_answering' && (
+                  <div className="dialogue-typing">
+                    {resident.name}正在想怎么接你的话<i />
+                    <i />
+                    <i />
                   </div>
-                  <button type="button" className="dialogue-done" onClick={onClose}>
-                    收下这句话
-                    <span>Enter</span>
-                  </button>
-                </div>
+                )}
+
+                {phase === 'answered' && outcome && (
+                  <>
+                    <div className="dialogue-footer">
+                      <div className="dialogue-effects">
+                        <span className="effect-chip is-warm">好感 {outcome.affinityDelta >= 0 ? '+' : ''}{outcome.affinityDelta}</span>
+                        <span className="effect-chip is-mint">熟识 +{outcome.familiarityDelta}</span>
+                        {earned > 0 && <span className="effect-chip is-gold">今日委托完成 · +{earned} 金币</span>}
+                      </div>
+                      <button type="button" className="dialogue-done" onClick={onClose}>
+                        收进今天
+                        <span>Esc</span>
+                      </button>
+                    </div>
+                    <form className="dialogue-say-form" onSubmit={handleSubmit}>
+                      <span className="dialogue-say-icon" aria-hidden="true">✎</span>
+                      <input
+                        className="dialogue-say-input"
+                        value={draft}
+                        onChange={(event) => setDraft(event.target.value)}
+                        placeholder={`或者，用自己的话接着对${resident.name}说点什么…`}
+                        aria-label={`对${resident.name}说点什么`}
+                        maxLength={200}
+                        autoComplete="off"
+                      />
+                      <button type="submit" className="dialogue-say-submit" disabled={draft.trim().length === 0}>
+                        说
+                      </button>
+                    </form>
+                    <div className="dialogue-say-hint">
+                      ✦ {resident.name}会接着你的话往下聊，也会把你说的记进心里。
+                    </div>
+                  </>
+                )}
               </>
             )}
           </>

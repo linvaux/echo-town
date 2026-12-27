@@ -102,14 +102,16 @@ export function TownCanvas({ map, snapshot, selectedId, cameraMode, onSelect }: 
 
   return (
     <div className="canvas-shell" ref={shellRef}>
-      <canvas
-        ref={canvasRef}
-        className="town-canvas"
-        aria-label="回声镇 2D 小镇地图。点击居民查看详情。"
-        onMouseMove={handleMove}
-        onMouseLeave={handleLeave}
-        onClick={handleClick}
-      />
+      <div className="scene-frame">
+        <canvas
+          ref={canvasRef}
+          className="town-canvas"
+          aria-label="回声镇 2D 小镇地图。点击居民查看详情。"
+          onMouseMove={handleMove}
+          onMouseLeave={handleLeave}
+          onClick={handleClick}
+        />
+      </div>
       {hover && hoverResident && (
         <div className="map-tooltip" style={{ left: hover.left, top: hover.top }}>
           <div className="map-tooltip-head">

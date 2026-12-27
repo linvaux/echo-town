@@ -1,4 +1,4 @@
-import type { ChatTopic, PlayerDialogueChoice, Resident } from '../shared/types';
+import type { ChatTopic, DialogueMessage, PlayerDialogueChoice, Resident } from '../shared/types';
 import { CROPS, CROP_BY_ID } from '../shared/farming';
 import type { World } from './world';
 import { SEED_BY_ID } from './residents';
@@ -278,4 +278,124 @@ export function parsePlayerDialogueResponse(raw: string): PlayerDialoguePack | n
   }
   if (choices.length !== 3) return null;
   return { greeting: greeting.slice(0, 180), choices };
+}
+
+export interface PlayerReplyPack {
+  reply: string;
+  affinity: number;
+  familiarity: number;
+}
+
+export function buildFallbackPlayerReply(world: World, resident: Resident): PlayerReplyPack {
+  const rng = playerDialogueRng(world, resident);
+  const replies = [
+    `${resident.name}认真听完，轻轻点了点头：“我记住了。谢谢你愿意跟我说这些。”`,
+    `${resident.name}想了想，认真地看向你：“嗯，我大概明白你的意思了。慢慢说，我听着呢。”`,
+    `“你说话的样子，倒像今天的风。”${resident.name}笑了一下，“好，我记住啦。”`,
+  ];
+  return { reply: rng.pick(replies), affinity: 1, familiarity: 1 };
+}
+
+/**
+ * Multi-turn "say what you like" prompt. The structured session owns all
+ * world facts; the model only writes the next line in character.
+ */
+export function buildPlayerReplyPrompt(
+  world: World,
+  resident: Resident,
+  history: DialogueMessage[],
+): Array<{ role: 'system' | 'user'; content: string }> {
+  const player = world.player;
+  const rel = player.relationships[resident.id];
+  const hour = Math.floor((((world.now % 1440) + 1440) % 1440) / 60);
+  const weather = world.weather === 'rain' ? '小雨' : '晴朗';
+  const festival = world.festivalUntil != null && world.now < world.festivalUntil;
+  const rumor = world.getActiveRumor();
+  const recentEventTitles = world.events
+    .filter((event) => event.type !== 'newspaper')
+    .slice(-5)
+    .map((event) => event.title);
+  const garden = player.garden;
+  const readyCount = garden.plots.filter(
+    (plot) => plot.unlocked && plot.cropId && plot.stage >= CROP_BY_ID[plot.cropId].growDays,
+  ).length;
+  const payload = {
+    resident: {
+      id: resident.id,
+      name: resident.name,
+      role: resident.role,
+      traits: resident.traits,
+      bio: resident.bio,
+      mood: resident.mood,
+      status: resident.intent?.reason ?? '',
+      recentMemories: resident.memories.slice(-5).map((memory) => memory.text),
+    },
+    player: {
+      name: player.name,
+      title: player.title,
+      coins: player.coins,
+      garden: { readyCount, totalHarvested: garden.totalHarvested },
+    },
+    relationship: { affinity: rel?.affinity ?? 6, familiarity: rel?.familiarity ?? 4 },
+    scene: {
+      time: `${String(hour).padStart(2, '0')}:00`,
+      weather,
+      festival,
+      rumor: rumor?.text ?? null,
+      recentEventTitles,
+    },
+    history: history.slice(-10).map((message) => ({
+      speaker: message.speaker === 'player' ? player.name : resident.name,
+      text: message.text,
+    })),
+    outputFormat: {
+      reply: '直接回应玩家最新话的台词，第一人称，最多 80 字，不要旁白',
+      affinity: '-1..3 的整数，按玩家的话是否友善、有趣或冒犯判断',
+      familiarity: '0..2 的整数',
+    },
+  };
+  return [
+    {
+      role: 'system',
+      content: [
+        `你是《回声镇》的居民${resident.name}（${resident.role}），正在和刚搬来的《回声镇日报》编辑${player.name}面对面自由聊天。`,
+        '这不是台词卡，而是一段正在继续的对话。请接住玩家最新的一句话，用第一人称自然回应；可以反问、开玩笑、拒绝，或想起之前说过的话。',
+        '保持你的性格、身份、当前状态、与玩家的关系和记忆一致。不要逐字重复你之前说过的话，不要用旁白或动作描写，不要提 AI、模型或提示词。',
+        '只能依据给出的世界事实和对话历史，不要编造小镇里没有发生的大事。',
+        '只输出一个合法 JSON 对象，不要 Markdown 代码块：',
+        '{"reply":"你的回应，最多80字","affinity":1,"familiarity":1}',
+        'affinity 为 -1 到 3 的整数，familiarity 为 0 到 2 的整数；玩家说得好可以给 2 或 3，冒犯时才给负数。',
+      ].join('\n'),
+    },
+    { role: 'user', content: JSON.stringify(payload) },
+  ];
+}
+
+export function parsePlayerReplyResponse(raw: string): PlayerReplyPack | null {
+  let text = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  text = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  text = text.replace(/,\s*([}\]])/g, '$1');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    try {
+      parsed = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.reply !== 'string') return null;
+  const reply = record.reply.trim().replace(/^["“]+|["”]+$/g, '').replace(/\s+/g, ' ');
+  if (reply.length < 1) return null;
+  return {
+    reply: reply.slice(0, 240),
+    affinity: clampInt(record.affinity, -1, 3, 1),
+    familiarity: clampInt(record.familiarity, 0, 2, 1),
+  };
 }

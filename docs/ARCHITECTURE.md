@@ -1,6 +1,6 @@
-# 回声镇 · 架构备忘（v0.3）
+# 回声镇 · 架构备忘（v0.4）
 
-一份围绕 M3「小院与订单」的技术地图。项目刻意保持「纯 TypeScript 全栈、零外部数据库、零 Python 运行时」，一条 `npm start` 就能跑；美术与音乐都是程序生成的。
+一份围绕 M4「灯下回声」的技术地图。项目刻意保持「纯 TypeScript 全栈、零外部数据库、零 Python 运行时」，一条 `npm start` 就能跑；美术与音乐都是程序生成的。
 
 ## 一次循环里发生了什么
 
@@ -65,28 +65,37 @@ Express + ws  ── MetricsSampler ── nvidia-smi (每 1s)
 
 模板回退会从居民自己的 `seed.talk` 里找与主题匹配的句子，结合当前是否节庆/下雨/有流言来写「镇上新鲜事」，并保证三个选项互不相同；LLM 不回传模板给它抄，避免 4B 模型复读。
 
+### 自由多轮对话与晨间来信（M4）
+
+- 会话对象扩展为 `{session, chosenChoiceId, transcript}`。开场白、选择的回应、NPC 回答都进入 `transcript`（`DialogueMessage {speaker:'player'|'npc', text}`）；`/api/player/choose` 返回完整 transcript，客户端用它渲染可滚动的多轮记录。
+- `POST /api/player/dialogue/say {sessionId, text}`：先校验会话/已有初始选择/文本 1..220 字。`buildPlayerReplyPrompt(world, resident, history)` 把角色卡、最近记忆、关系、玩家状态、小院收成、场景与最近 10 条对话传给本地模型，要求 `{reply≤80字, affinity:-1..3, familiarity:0..2}`。`parsePlayerReplyResponse` 容错解析并钳制；超时/无效则用 `buildFallbackPlayerReply`。随后复用 `World.recordPlayerInteraction(..., topic:'自由交谈')` 写入关系、记忆、`player_chat` 事件与委托进度，再广播并保存。核心世界数值仍由规则层裁决。
+- `MorningLetter` 存于 `PlayerState.morningLetter`（`{day, senderId, senderName, text, source}`），随自动存档持久化。`/api/player/sleep` 在 `sleepToNextMorning()` 之后调用 `composeMorningLetter()`：默认由当天小院订单的主人写便笺（`morningLetterSender`）；`buildMorningLetterPrompt` 给模型居民卡、最近记忆、关系、玩家小院/订单、昨天的事件标题，要求 `{text≤100字}`；8 秒超时/坏 JSON 时用 `buildFallbackMorningLetter`（会把当天订单写进去）。结果写入 `player.morningLetter` 后随睡眠响应返回。
+- **界面编排**：选完回应后显示聊天记录与自由输入框；提交时进入 `free_answering` 阶段并显示「正在想怎么接你的话」。睡眠后先播 1.8 秒晨光过场，再自动打开暖纸 `MorningLetterModal`（头像、楷体便笺、AI 手写标记、签名、今日订单）；HUD 的 `💌 来信` 可重读。来信用尽本地模型时仍显示模板信，不标 AI 手写。
+
 ### 存档
 
 - `World.toSave(): WorldSave` / `new World({ save })`；`WorldSave.version = 1`。
-- 内容：seed、now、speed、天气/节庆、完整居民数组、事件、日报、流言、玩家（**含 garden 菜畦/种子/收成/订单**）、计数器、`nextChatCheckAt`、`rng.getState()`。
+- 内容：seed、now、speed、天气/节庆、完整居民数组、事件、日报、流言、玩家（**含 garden 菜畦/种子/收成/订单、morningLetter**）、计数器、`nextChatCheckAt`、`rng.getState()`。
 - 服务端启动先读 `data/save.json`；坏文件或不兼容版本回退新镇。读档后 RNG 继续从上次位置推进，所以恢复后的模拟是确定的。
 - 写入时机：50ms 循环每 3 秒；`player/choose`、`player/sleep`、`reset` 后立即；进程退出前。单槽位，覆盖写入。
-- **向后兼容**：读入 v0.2 的 v1 存档时若缺少 garden，会自动补 `createInitialGarden()` 和首张订单；不需要手工迁移。v1 schema 仍是 `version:1`。
+- **向后兼容**：读入 v0.2/v0.3 的 v1 存档时若缺少 garden/morningLetter，会自动补 `createInitialGarden()`、首张订单与 `morningLetter:null`；不需要手工迁移。v1 schema 仍是 `version:1`。
 - `POST /api/reset` 创建全新世界并立即覆盖 save；事件日志 `events.jsonl` 仍追加保留。
 
 ## 「两个脑子」怎么协作
 
 - **规则层**裁决所有世界事实：数值、位置、路径、需求、关系、记忆、委托、金币、日报、存档。无 token 成本、确定、可重放（同 seed）。
-- **LLM 层**分两类：
+- **LLM 层**分三类：
   - 后台润色：居民间对话先规则生成，再由 `enqueueDialogueEnhancement` 异步改写 2–4 句；队列最多 12 待处理、同时 1 个，满了保留模板。世界主循环从不 `await`。
-  - 玩家对话：玩家主动按 E，可接受等待；模型超时/坏 JSON 立即退回模板。核心数值仍由规则层按预定义范围结算，模型不能直接改世界。
+  - 玩家对话：开场三选一与自由多轮接话都由模型生成，玩家主动等待；模型超时/坏 JSON 立即退回模板。核心数值仍由规则层按预定义范围结算，模型不能直接改世界。
+  - 晨间来信：睡眠收尾时生成一封引用昨日事件/今日订单的短笺；同样在服务端校验文本范围。
 - 所有 LLM 输出进入世界前都必须通过说话人/长度/字段校验；`applyLlmDialogue()` 仍拒绝改写不合法的说话人。
 
 ## 图形、镜头与音频
 
 - `TownRenderer`：静态图层一次性缓存（草地、路、建筑、道具），动态层 60fps 绘制喷泉、雨、萤火虫、居民、玩家、气泡、灯光。居民与玩家位置在 10Hz snapshot 之间用 130ms 插值平滑。
 - **M3 美术与动画**：`drawGarden` 在菜畦坐标画木框、湿润土壤、水珠与成熟闪点；`drawCropArt` 为四种作物按阶段画专属 Canvas 精灵（萝卜叶/金盏花/番茄/南瓜），每帧微微摇摆。`drawAmbientLife` 在晴暖时段放 5 只扑翼蝴蝶、四个烟囱升起烟团、18 片花瓣/叶子缓慢飘过全图。`Portrait` 增加 `neutral / happy / thinking / sad / annoyed` 五种表情，对话加载与回答时随情绪切换；`ResidentDetail` 按 mood 选择表情。睡觉后 `App` 显示 1.8 秒「第 N 天」晨光过场。`CropArt.tsx` 是与 Canvas 精灵对应的 SVG 手绘插图，用于小院、种子铺和收成篮。
-- **镜头**：`player` 模式内部缩放 2×（1440×864 画布显示 30×18 格逻辑视野），中心跟随玩家并在世界边缘硬夹取；`town` 模式缩放 1× 显示完整 60×36 地图。`camZoom/camCenter` 每帧插值过渡。指针命中测试先把 canvas 像素反变换为世界坐标，再与角色包围盒比较。
+- **镜头**：`player` 模式内部缩放 2.4×（1440×864 画布显示 25×15 格逻辑视野，在 M4 由 2× 调整），中心跟随玩家并在世界边缘硬夹取；`town` 模式缩放 1× 显示完整 60×36 地图。`camZoom/camCenter` 每帧插值过渡。指针命中测试先把 canvas 像素反变换为世界坐标，再与角色包围盒比较。
+- **M4 舞台与界面**：性能压榨仪组件从 UI 删除（后端仍内部采样用于诊断）。`.workspace` 改为单列全屏舞台（最大 1840px），画布 24px 圆角并叠暖光与纸纹 SVG（`public/textures/paper-grain.svg`）；`player` 镜头改为 **2.4×**。居民名册/街坊档案与动态改为两侧 `position:fixed` 抽屉（`.rail-drawer` + `.is-open`），默认 `transform` 出场、`visibility:hidden`，顶栏「名册」「街坊」开关，选中居民自动打开档案抽屉，`Esc` 收起。`TownCanvas` 新增 `.scene-frame` 包裹画布。来信纸张、楷体 `--hand`、对话输入与聊天记录样式见 styles.css 的 M4 段。
 - 玩家用 `beret` 配饰 + 金色脚环区分；`drawResident` 被复用来画玩家和居民的同一个 2D 人形骨架。居民与玩家各有一个程序化 SVG 头像（`Portrait.tsx`），用居民色板/发色/肤色与配饰生成，不依赖外部图片。
 - `src/audio/music.ts`：Web Audio 程序化合成，Fmaj7–Cmaj7–Dm7–Bbmaj7 循环；三角波铺底 pad、正弦/三角贝斯、稀疏「毛毡钢琴」拨奏、五声音阶铃音旋律，加延迟与低通滤镜；`setMood` 按夜色/雨/星光节改变截止频率，雨声来自带通滤波噪声，节庆叠高音乐句。不使用音频文件；浏览器自动播放策略要求第一次用户手势才 `AudioContext.resume()`，开关状态存 localStorage。
 
@@ -102,20 +111,23 @@ Express + ws  ── MetricsSampler ── nvidia-smi (每 1s)
 | 居民 | 1.1 格/游戏分钟；A* 8 邻域、不切角；优先道路 |
 | 记忆 | 每人最多 80 条；快照只带最近 10 条 |
 | 关系 | affinity -100..100，familiarity 0..100；玩家好感初始 6、熟识初始 4 |
-| 玩家对话 | LLM 超时 15s；选项 3 个；一次只接受一个选择；会话内存 64 个 |
+| 玩家对话 | LLM 超时 15s；选项 3 个；自由输入每次 ≤220 字、会话历史最多 24 条（提示取最近 10 条）；会话内存 64 个 |
+| 自由接话 / 来信 | 回复 JSON `reply/affinity -1..3/familiarity 0..2`；来信 ≤100 字引导（服务端截 180）、8s 超时；sender=当天订单居民 |
+| 界面 | 全屏舞台最大 1840px；角色镜头 2.4×；侧栏抽屉默认隐藏；没有性能面板 |
 | 小院 | 6 块菜畦（初始 4 块）；初始种子萝卜×3、金盏花×1；开垦 25 / 60 金币；浇水/天一次；下雨自动浇水 |
 | 作物 | 萝卜 1 天 4→9；金盏花 2 天 8→22；番茄 3 天 12→34；南瓜 4 天 18→58；收获 1 份/块 |
 | 订单 | 初始 6 种模板（居民/作物/数量/加成）；完成后次日刷新；数量按轮 +1、加成按轮 +4；好感 +4、熟识 +2 |
 | 后台 LLM 队列 | 最多 12 待处理、同时 1 生成；满了保留模板 |
 | 存档 | v1 JSON，每 3s + 关键写入后落盘；单槽位 |
 
-## HTTP / WS 接口（M2 / M3 新增）
+## HTTP / WS 接口（M2 / M3 / M4 新增）
 
 - `WS →` `{type:'snapshot',snapshot}`（10Hz，含 `snapshot.player`）。
 - `WS ←` `{type:'player_input',dx,dy}`（dx/dy ∈ [-1,1]）。
-- `POST /api/player/interact {residentId}` → `{ok, session}`；距离/熟睡/无居民返回 4xx。
-- `POST /api/player/choose {sessionId, choiceId}` → `{ok, outcome}`；outcome 包含关系、金币、任务、完成标记。
-- `POST /api/player/sleep {confirm:true}` → `{ok, snapshot, day, task}`；同步推进到下一清晨并返回快照。
+- `POST /api/player/interact {residentId}` → `{ok, session, transcript}`；距离/熟睡/无居民返回 4xx。
+- `POST /api/player/choose {sessionId, choiceId}` → `{ok, outcome, transcript}`；outcome 包含关系、金币、任务、完成标记。
+- `POST /api/player/dialogue/say {sessionId, text}` → `{ok, outcome, transcript}`；需要已经选过初始回应；一次自由接话会写入关系和记忆。
+- `POST /api/player/sleep {confirm:true}` → `{ok, snapshot, day, task, letter}`；`snapshot.player.morningLetter` 同步含这封信。
 - `POST /api/player/garden/plant {plotId, cropId}` → `{ok,snapshot,message}`（校验解锁/空地/种子库存）。
 - `POST /api/player/garden/water {plotId?}` → 单块或全部浇水。
 - `POST /api/player/garden/harvest {plotId}` → 收获一份进收成篮。
@@ -128,13 +140,14 @@ Express + ws  ── MetricsSampler ── nvidia-smi (每 1s)
 - `data/events.jsonl`：追加写入，一行 `{kind, sessionId, realAt, event}`；含 `player_chat` 与 `garden`（播种/收获/卖出/订单/清晨生长）；重置不删旧行。
 - `data/save.json`：见上；不进 git。
 - `data/llm.json`：本地 LLM 地址/模型（可选 API key，不进 git）。
+- `ECHOTOWN_DATA_DIR`：可选环境变量，重定向 data（save/events/llm.json）到独立目录；用于隔离冒烟测试。
 - `data/screenshots/`：UI 测试截图；`docs/screenshots/` 是入库的展示截图。
 - `GET /api/export/events` 可直接下载 JSONL。
 
 ## 接下来的路线（按优先级）
 
-1. **把收成送给具体的人**：任何居民都可收下收获作为礼物（各自偏好），更多多日关系委托、生日和共同活动；LLM 只在候选台词/选项中发挥，数值与后果仍由状态机裁决。
-2. **让小镇更可走**：日报社/面包房/咖啡馆室内、家具与菜圃装饰、体力与工具升级、可放置的摆件；把金币的用途从种子/菜畦扩展到个性化空间。
-3. **美术批量精修**：按 [ART_STYLE.md](ART_STYLE.md) 用已实现的作物/菜畦/五种头像表情/环境动画作为风格帧；再替换玩家+3 位核心居民手绘行走帧、更多作物和室内。
-4. **音频与季节**：每时段/天气/节庆 3–4 段音乐变体、脚步/浇水/收获的合成反馈声；给作物加入季节和稀有变种。
-5. **更大压力层**：可配置居民数；LLM 队列并发 2；TTS 声线（Kokoro/ONNX）；本地模型对日程候选行动做选择。
+1. **让 AI 有行动而不只是说话**：居民根据 LLM 心愿选择合法的候选行动/委托（planner 给白名单，模型选一个、规则校验）；玩家承诺（如「明天带来小萝卜」）从自由对话里抽取为结构化约定，次日由居民主动追问/感谢。先做 1–2 个安全的承诺类型。
+2. **把收成送给具体的人**：任何居民都可收下收获作为礼物（各自偏好），多日关系委托、生日和共同活动；LLM 只在候选台词/选项中发挥，数值与后果仍由状态机裁决。
+3. **美术下一步**：用当前「灯下绘本」风格帧替换玩家+3 位核心居民手绘行走帧、更多头像与室内；补建筑轮廓与更细的质感，不再回到仪表盘式信息堆叠。
+4. **让小镇更可走**：日报社/面包房/咖啡馆室内、家具与菜圃装饰、体力与工具升级、可放置的摆件。
+5. **音频与压力层**：每时段/天气/节庆音乐变体、脚步/浇水/收获反馈声；TTS 声线；可配置居民数与本地模型日程选择。

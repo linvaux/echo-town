@@ -9,7 +9,11 @@ interface Props {
   gardenReady: number;
   musicOn: boolean;
   musicStarted: boolean;
+  rosterOpen: boolean;
+  journalOpen: boolean;
   onSpeed: (speed: number) => void;
+  onRoster: () => void;
+  onJournal: () => void;
   onNewspaper: () => void;
   onGarden: () => void;
   onSleep: () => void;
@@ -49,7 +53,11 @@ export function Header({
   gardenReady,
   musicOn,
   musicStarted,
+  rosterOpen,
+  journalOpen,
   onSpeed,
+  onRoster,
+  onJournal,
   onNewspaper,
   onGarden,
   onSleep,
@@ -122,6 +130,26 @@ export function Header({
         <div className="header-actions">
           <button
             type="button"
+            className={`header-btn toggle-btn ${rosterOpen ? 'is-active' : ''}`}
+            onClick={onRoster}
+            aria-expanded={rosterOpen}
+            title="打开街坊名册"
+          >
+            <span className="header-btn-icon">👥</span>
+            <span>名册</span>
+          </button>
+          <button
+            type="button"
+            className={`header-btn toggle-btn ${journalOpen ? 'is-active' : ''}`}
+            onClick={onJournal}
+            aria-expanded={journalOpen}
+            title="打开居民档案与小镇动态"
+          >
+            <span className="header-btn-icon">📖</span>
+            <span>街坊</span>
+          </button>
+          <button
+            type="button"
             className={`header-btn icon-btn music-btn ${musicOn ? 'is-on' : ''} ${musicStarted ? 'is-playing' : ''}`}
             onClick={onToggleMusic}
             aria-pressed={musicOn}
@@ -149,9 +177,15 @@ export function Header({
             <span className="header-btn-icon">☾</span>
             <span>休息</span>
           </button>
-          <button type="button" className="header-btn settings-btn" onClick={onSettings} title="本地 LLM 与小镇设置">
+          <button
+            type="button"
+            className="header-btn settings-btn"
+            onClick={onSettings}
+            title={`小镇与 AI 设置 · ${llmLabel}`}
+            aria-label={`小镇与 AI 设置（${llmLabel}）`}
+          >
             <i className={`llm-dot ${llmDotClass}`} />
-            <span>{llmLabel}</span>
+            <span>设置</span>
             <span className="settings-glyph">⚙</span>
           </button>
         </div>
