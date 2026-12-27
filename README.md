@@ -2,7 +2,23 @@
 
 > 一本会呼吸的灯下绘本，也是一座真的会记得你的 AI 小镇。你叫**小满**，是《回声镇日报》新来的编辑，住在报社阁楼，守着一小块菜圃。
 
-![回想小镇 · 和居民自由聊天](docs/screenshots/echotown-m4-dialogue.png)
+![回声镇 · 和居民自由聊天（M5 手绘精灵）](docs/screenshots/echotown-m5-dialogue.png)
+
+## v0.5「纸上灯下」：第一批 2D 手绘精灵已接入
+
+这一轮真正换掉了角色和建筑的外观：
+
+- **17 张墨线手绘风角色精灵表**（小满 + 16 位居民）：每张 **576×512 PNG**，96×128 一帧，**6 列 × 4 行 = 24 帧**——四方向各有 4 帧行走 + 2 帧待机呼吸，共 408 帧。小满的青绿贝雷帽与奶油围巾、林晚的圆眼镜与深色长发、玛拉的奶油头巾与围裙、西奥的咖啡围裙、波比的学徒帽、雨果的银发与圆眼镜……都能在小镇里一眼认出来。
+- **15 栋建筑的手绘墨线立面**：按 `server/map.ts` 原有 footprint 生成，4× 世界分辨率 PNG（例如图书馆 576×384、镇公所 960×480、报社 288×384）；屋瓦、砖纹、暖色窗灯、木门、窗台花、屋檐和每栋的招牌图案（书页、花、星、十字、可颂、咖啡杯、酒杯、齿轮、羽毛笔与爱心）都重画了一遍。原有门的坐标、碰撞、建筑标签、炊烟与入夜窗灯完全不变。
+- **真正可替换的管线**：`TownCanvas` 启动时读取 `public/sprites/manifest.json` 与 `public/sprites/buildings/manifest.json`，把 `HTMLImageElement` 交给 `TownRenderer`；有一张用一张，缺失的 id 自动回退到程序绘制，游戏不会因为美术没画完而坏掉。当前 17/17 角色与 15/15 建筑全部命中 PNG 路径。
+- **这批是「手绘墨线风」的 PNG 资产**：由项目内精绘脚本 `scripts/build_sprites.py`、`scripts/build_buildings.py` 输出（不是文生图、不是外购素材）；造型、配色和帧表可与 Aseprite/Krita 逐张替换，规格见 [ART_STYLE.md](docs/ART_STYLE.md)。
+- **内饰与室内场景尚未开始**：这一批交付角色 + 建筑外观；室内需要新的场景切换与碰撞层，是下一步。可以先看全景里的效果：
+
+![M5 手绘角色总览](docs/screenshots/echotown-m5-sheets.png)
+
+![M5 手绘街景](docs/screenshots/echotown-m5-stage.png)
+
+![M5 手绘小镇全景](docs/screenshots/echotown-m5-town.png)
 
 ## v0.4「灯下回声」：回应你的三条反馈
 
@@ -76,18 +92,21 @@ ollama serve
 ## 测试与实测
 
 ```powershell
-npm test          # 44 个 Vitest 单测
+npm test          # 49 个 Vitest 单测
 npm run typecheck
 npm run build
-npm run smoke:ui  # 真实 Chrome + Playwright M4 端到端
+npm run smoke:ui  # 真实 Chrome + Playwright M5 端到端
 npm run smoke:llm # 需 Ollama 已启动；32× + 星光节
+# 手绘精灵源脚本（需 Pillow 环境，输出到 public/sprites/）：
+python scripts/build_sprites.py
+python scripts/build_buildings.py
 ```
 
-本机 v0.4.0 最终通过：
+本机 v0.5.0 最终通过：
 
-- `npm test`：**8 个测试文件、44 项全部通过**。新增 `tests/ai-presence.test.ts` 覆盖自由对话提示词/解析/范围钳制、模板回退、来信发件人、来信提示词/解析与存档回环。
+- `npm test`：**9 个测试文件、49 项全部通过**。新增 `tests/sprites.test.ts` 检查 17 张角色表的 6×4 帧布局、全部 16 位居民与玩家的 id 覆盖、PNG 尺寸/透明通道、行走与待机帧选择；并检查 15 栋建筑立面的文件名/覆盖/4× 分辨率与 footprint。
 - `npm run typecheck` 与 `npm run build` 通过。
-- `npm run smoke:ui`（跑在独立数据目录 `data-smoke`，不碰你的存档）：默认全屏无侧栏、无性能压榨仪 → 打开/关闭名册、街坊抽屉 → 用真实 `WASD` 走到居民身边 → `E` 对话 → 三选一 → **用自己的话输入并得到 LLM 即兴接话** → 种菜/浇水/睡觉 → 晨光过场 → **收到玛拉的 LLM 晨间来信** → 收成/交付订单/回购种子 → 日报/设置/全景。全部通过，**控制台 0 error、页面 0 未捕获异常**。
+- `npm run smoke:ui`（跑在独立数据目录 `data-smoke`，不碰你的存档）：启动后断言**17 张角色表 + 15 栋建筑表全部加载**；随后走完原有 M4 全流程（名册/街坊抽屉、真实 `WASD`、`E` 对话 → 三选一 → 自由输入得到 LLM 接话 → 种菜/浇水/睡觉 → 晨光过场 → LLM 晨间来信 → 收成/订单/回购 → 日报/设置/全景）。全部通过，**控制台 0 error、页面 0 未捕获异常**。
 - 本轮 UI 冒烟抓到的自由接话：`芬恩：“明天带小萝卜来，我可得看看你种的，是不是也像我钓到的鱼一样会跳舞。”`；来信来源：`llm`。
 - `npm run smoke:llm`（M4 本轮）：2.4 秒内 5 场 LLM 改写对话、0 失败，GPU 采样峰值 76%、显存 4.9GB、尾部延迟 291ms。
 - 独立测试数据目录可用 `ECHOTOWN_DATA_DIR` 指定；冒烟可用 `ECHOTOWN_URL=http://127.0.0.1:8790`，避免与玩家正在游玩的 8787 世界互相干扰。
@@ -100,6 +119,9 @@ npm run smoke:llm # 需 Ollama 已启动；32× + 星光节
 - `data/save.json` — v1 自动存档：天气/节庆、居民、玩家、小院、订单、**morningLetter**、RNG、事件等
 - `data/llm.json` — 本地 LLM 配置（不进 git）
 - `data/save-before-m4.json` — 本次更新前玩家存档的备份（不进 git）
+- `public/sprites/` — 运行时手绘精灵：`characters/*.png`（17 张）、`manifest.json`、`buildings/*.png`（15 张）、`buildings/manifest.json`
+- `scripts/build_sprites.py` / `scripts/build_buildings.py` — 可复现的墨线风 PNG 源脚本（依赖 Pillow）
+- `scripts/building-layout.json` — 从 `server/map.ts` 导出的建筑 footprint/配色/门窗参数
 - `docs/screenshots/` — 展示截图；`data/screenshots/` — 测试自动截图
 
 ## 项目地图
@@ -116,22 +138,24 @@ shared/
   farming.ts             作物定义、菜畦布局、解锁与初始库存
 src/
   audio/music.ts         Web Audio 小镇配乐
-  game/renderer.ts       2.4× 跟随镜头、菜园/作物、蝴蝶/炊烟/花瓣与居民动画
+  game/sprites.ts        角色/建筑 PNG 加载、缺图回退、方向/行走/待机帧选择
+  game/renderer.ts       2.4× 跟随镜头、手绘角色/建筑分流、菜园/作物、蝴蝶/炊烟/花瓣
   components/
     Header.tsx           名册/街坊开关、安静后的顶栏
     DialogueBox.tsx      开场三选一 + 多轮自由输入记录
     Modals.tsx           晨间来信纸质卡片、睡眠、日报、设置
     GardenModal.tsx / CropArt.tsx / Portrait.tsx / GameWorld 组件
   styles.css             「灯下绘本」全屏舞台、侧边抽屉、纸纹与暖光
-tests/                   8 个 Vitest 文件（含 garden / ai-presence）
-scripts/ui-smoke.ts      M4 Playwright 端到端（独立数据目录）
-docs/ARCHITECTURE.md     M4 技术地图
+tests/                   9 个 Vitest 文件（含 garden / ai-presence / sprites）
+scripts/ui-smoke.ts      M5 Playwright 端到端（独立数据目录）
+docs/ARCHITECTURE.md     M5 技术地图
 docs/ART_STYLE.md        「灯下绘本」美术方向
 ```
 
-## 已知边界（v0.4）
+## 已知边界（v0.5）
 
-- **美术仍是程序生成的绘本风**：没有外部版权图，但也不是逐像素手绘精灵表；角色/建筑轮廓在 2.4× 下仍可更精细，这是下一轮最该补的 P0。
+- **这批手绘是「规则化墨线风」而非真人画师逐张执笔**：角色/建筑 PNG 由仓库内的精绘脚本生成，动作帧为 4 方向 × 4 行走 + 2 待机；表情变化仍走 SVG 头像，行走精灵本身还没有眨眼/说话口型。如果有画师接手，按同一 manifest 直接替换 PNG 即可，不需要改代码。
+- **室内场景还没做**：当前只有户外小镇、小院弹窗和纸质来信弹窗。进面包房/咖啡馆/报社室内需要新增场景切换、室内碰撞、门触发和室内家具层，是 M5 之后的第一优先项。
 - 自由对话目前一次回复最多 80 字、最多保留 24 条内存会话（不进存档）；关系变化按服务端范围钳制，不会让居民自己搬家或改写日程。
 - 居民会记得你送来的收成、在信里提到你的小院，但还不能让 AI 自主规划日程、主动串门或发起新的世界事件。
 - 小院还没有室内、体力、工具升级、动物、家具和送礼界面；金币出口目前是种子与两块新菜畦。

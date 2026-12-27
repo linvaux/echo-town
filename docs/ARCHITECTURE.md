@@ -1,6 +1,6 @@
-# 回声镇 · 架构备忘（v0.4）
+# 回声镇 · 架构备忘（v0.5）
 
-一份围绕 M4「灯下回声」的技术地图。项目刻意保持「纯 TypeScript 全栈、零外部数据库、零 Python 运行时」，一条 `npm start` 就能跑；美术与音乐都是程序生成的。
+一份围绕 M5「手绘精灵管线」的技术地图。项目刻意保持「纯 TypeScript 全栈、零外部数据库、零 Python 运行时」，一条 `npm start` 就能跑。角色与建筑外观现在是可热替换的 PNG 精灵表；生成它们的 Python 精绘脚本是开发工具，不参与游戏运行。
 
 ## 一次循环里发生了什么
 
@@ -99,6 +99,15 @@ Express + ws  ── MetricsSampler ── nvidia-smi (每 1s)
 - 玩家用 `beret` 配饰 + 金色脚环区分；`drawResident` 被复用来画玩家和居民的同一个 2D 人形骨架。居民与玩家各有一个程序化 SVG 头像（`Portrait.tsx`），用居民色板/发色/肤色与配饰生成，不依赖外部图片。
 - `src/audio/music.ts`：Web Audio 程序化合成，Fmaj7–Cmaj7–Dm7–Bbmaj7 循环；三角波铺底 pad、正弦/三角贝斯、稀疏「毛毡钢琴」拨奏、五声音阶铃音旋律，加延迟与低通滤镜；`setMood` 按夜色/雨/星光节改变截止频率，雨声来自带通滤波噪声，节庆叠高音乐句。不使用音频文件；浏览器自动播放策略要求第一次用户手势才 `AudioContext.resume()`，开关状态存 localStorage。
 
+## M5 · 手绘精灵管线
+
+- **资源布局**：`public/sprites/manifest.json` 描述角色：`frame {width:96,height:128}`、`layout {columns:6, rows:4, walkFrames:4, idleFrames:2, directions:['down','left','right','up'], walkFramesPerSecond:9, idleFramesPerSecond:1.6}` 与每个 id 的 `src / displayWidth / displayHeight / nameOffset`。17 张 `public/sprites/characters/*.png` 是 576×512 RGBA 精灵表——每张 4 行（方向）× 6 列（0–3 行走、4–5 待机呼吸）。`public/sprites/buildings/manifest.json` 是 15 栋建筑立面清单；`scripts/building-layout.json` 由 `BUILDINGS` 导出 footprint。
+- **加载与回退**：`src/game/sprites.ts` 提供 `loadCharacterSprites()` / `loadBuildingSprites()`，校验 manifest 后并行装载 `Image`；单张/清单失败只 `console.warn` 并跳过。`TownCanvas` 在创建 `TownRenderer` 后异步加载两套表，分别调用 `renderer.setCharacterSprites(map)` 与 `renderer.setBuildingSprites(map)`，并在画布 `data-sprite-count` / `data-building-sprite-count` 暴露加载数量供冒烟断言。未加载到的 id 继续走原程序绘制，不存在“美术没画完游戏就坏掉”。
+- **角色分流**：`TownRenderer.drawResident()` 在影子之后检查 `characterSprites.get(r.id)`。有 PNG 时用 `pickCharacterSpriteFrame(sprite, r.facing, r.moving, timeSeconds, spritePhase(r.id))` 取源帧；`ctx.imageSmoothingEnabled = true` 高质量缩放到 `displayWidth=36, displayHeight=48` 的世界尺寸（按人物脚底锚定），选中/悬停时给一层暖色光晕。名字牌与气泡按 `nameOffset=51` 上移；没有 PNG 的 id 仍执行原来的 Canvas 人形。`spritePhase` 给不同角色错开帧，避免全镇齐步走。
+- **建筑分流**：`setBuildingSprites()` 保存图片表并重建缓存的静态图层。`drawBuilding()` 开头若该建筑有 PNG，则 `drawImage(sprite, bx, by, bw, bh)` 精确填满地图 footprint 后返回，否则保留原程序建筑。碰撞、门坐标、`drawBuildingLabel()`、`drawNightLights()` 的窗位与炊烟位置都不改。建筑图透明底，绘制时同样打开平滑采样；初始帧仍先构建程序图层，图片到达后再替换，避免加载阻塞。
+- **绘制源脚本**：`scripts/build_sprites.py`（17 个造型配置：player 手工造型 + 16 个由 seed 色板/hair/accessory 推导）用 Pillow 在 4× 超采样画布上画 4 个方向 ×（4 walk + 2 idle）并输出 6×4 sheet；`scripts/build_buildings.py`（读 `scripts/building-layout.json`）按每栋 `w*24 × h*24` footprint 输出 4× 分辨率立面：墙、屋瓦、窗灯、木门、门垫/台阶、檐口、遮阳棚、藤蔓、窗台花与 motif 圆招牌（书页/花/星/十字/可颂/咖啡杯/酒杯/齿轮/羽毛笔/爱心）。脚本可重复运行，产物在 `public/sprites/` 入库；需要 Python 3 + Pillow，游戏运行时不需要 Python。
+- **类型与测试**：`tests/sprites.test.ts` 验证 17 张角色表覆盖 `player` + `RESIDENT_SEEDS` 的 16 位居民、PNG IHDR 尺寸与透明通道、方向→行与行走/待机→列的纯函数映射、相位稳定性，以及 15 张建筑 PNG 的尺寸 = footprint×24×4。测试总数 **49**。UI 冒烟启动时等 `data-sprite-count>=17` 且 `data-building-sprite-count>=15`。
+
 ## 关键数值
 
 | 项 | 值 |
@@ -114,6 +123,8 @@ Express + ws  ── MetricsSampler ── nvidia-smi (每 1s)
 | 玩家对话 | LLM 超时 15s；选项 3 个；自由输入每次 ≤220 字、会话历史最多 24 条（提示取最近 10 条）；会话内存 64 个 |
 | 自由接话 / 来信 | 回复 JSON `reply/affinity -1..3/familiarity 0..2`；来信 ≤100 字引导（服务端截 180）、8s 超时；sender=当天订单居民 |
 | 界面 | 全屏舞台最大 1840px；角色镜头 2.4×；侧栏抽屉默认隐藏；没有性能面板 |
+| 角色精灵 | 源 96×128、6×4 帧（4 walk + 2 idle，四方向），显示 36×48 世界像素，nameOffset 51，行走 9 fps / 待机 1.6 fps |
+| 建筑精灵 | 15 栋全部有 PNG；按 footprint 绘制，源分辨率 96 px/格（4× 世界像素），例如图书馆 576×384、镇公所 960×480 |
 | 小院 | 6 块菜畦（初始 4 块）；初始种子萝卜×3、金盏花×1；开垦 25 / 60 金币；浇水/天一次；下雨自动浇水 |
 | 作物 | 萝卜 1 天 4→9；金盏花 2 天 8→22；番茄 3 天 12→34；南瓜 4 天 18→58；收获 1 份/块 |
 | 订单 | 初始 6 种模板（居民/作物/数量/加成）；完成后次日刷新；数量按轮 +1、加成按轮 +4；好感 +4、熟识 +2 |
@@ -141,6 +152,7 @@ Express + ws  ── MetricsSampler ── nvidia-smi (每 1s)
 - `data/save.json`：见上；不进 git。
 - `data/llm.json`：本地 LLM 地址/模型（可选 API key，不进 git）。
 - `ECHOTOWN_DATA_DIR`：可选环境变量，重定向 data（save/events/llm.json）到独立目录；用于隔离冒烟测试。
+- `public/sprites/characters/`、`public/sprites/buildings/`：M5 入库的 PNG 精灵与 manifest；`scripts/build_sprites.py`、`scripts/build_buildings.py`、`scripts/building-layout.json`：绘制源/布局。
 - `data/screenshots/`：UI 测试截图；`docs/screenshots/` 是入库的展示截图。
 - `GET /api/export/events` 可直接下载 JSONL。
 
@@ -148,6 +160,6 @@ Express + ws  ── MetricsSampler ── nvidia-smi (每 1s)
 
 1. **让 AI 有行动而不只是说话**：居民根据 LLM 心愿选择合法的候选行动/委托（planner 给白名单，模型选一个、规则校验）；玩家承诺（如「明天带来小萝卜」）从自由对话里抽取为结构化约定，次日由居民主动追问/感谢。先做 1–2 个安全的承诺类型。
 2. **把收成送给具体的人**：任何居民都可收下收获作为礼物（各自偏好），多日关系委托、生日和共同活动；LLM 只在候选台词/选项中发挥，数值与后果仍由状态机裁决。
-3. **美术下一步**：用当前「灯下绘本」风格帧替换玩家+3 位核心居民手绘行走帧、更多头像与室内；补建筑轮廓与更细的质感，不再回到仪表盘式信息堆叠。
-4. **让小镇更可走**：日报社/面包房/咖啡馆室内、家具与菜圃装饰、体力与工具升级、可放置的摆件。
+3. **室内场景**：先做日报社（编辑桌、印刷机、床、门口触发）与面包房/咖啡馆；增加 interior scene 状态、门触发、室内 tilemap 碰撞、家具前后层与离开回街。可以先以 `tilemap.png` + `props.json` 的静态室内开始。
+4. **手绘再升级**：用同一 manifest 把 17 张墨线风精灵替换为真人画师逐帧稿（4 方向 × 4–6 行走 + 2 待机），为行走帧补眨眼/口型/更多服饰；再添街道小动物与可放置装饰。
 5. **音频与压力层**：每时段/天气/节庆音乐变体、脚步/浇水/收获反馈声；TTS 声线；可配置居民数与本地模型日程选择。

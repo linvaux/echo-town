@@ -138,12 +138,24 @@ try {
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.town-canvas', { timeout: 15_000 });
   await page.waitForSelector('.resident-row', { state: 'attached', timeout: 15_000 });
+  await page.waitForFunction(
+    () => Number(document.querySelector('.town-canvas')?.getAttribute('data-sprite-count')) >= 17,
+    null,
+    { timeout: 10_000 },
+  );
+  await page.waitForFunction(
+    () => Number(document.querySelector('.town-canvas')?.getAttribute('data-building-sprite-count')) >= 15,
+    null,
+    { timeout: 10_000 },
+  );
   await page.waitForTimeout(900);
 
   console.log('EchoTown M4 UI smoke test');
   assert((await page.title()).includes('回声镇'), '页面标题包含回声镇');
   assert((await page.locator('.resident-row').count()) === 16, '居民列表显示 16 位居民');
   assert((await page.locator('.town-canvas').count()) === 1, '2D 地图画布已挂载');
+  assert((await page.locator('.town-canvas').getAttribute('data-sprite-count')) === '17', '玩家与 16 位居民的手绘 PNG 精灵表全部加载');
+  assert((await page.locator('.town-canvas').getAttribute('data-building-sprite-count')) === '15', '15 栋手绘建筑立面全部加载');
   assert((await page.locator('.task-chip').innerText()).includes('三句小镇的问候'), 'HUD 显示今天的委托');
   assert((await page.locator('.view-switch').innerText()).includes('跟随'), '默认镜头是跟随玩家的生活视角');
   assert((await page.locator('.player-coin').innerText()).includes('0'), 'HUD 显示玩家金币');
@@ -457,7 +469,7 @@ try {
   // The autosave file should contain the real player state and morning.
   assert(fs.existsSync(SAVE_PATH), '自动存档 save.json 已写入');
   const saved = JSON.parse(fs.readFileSync(SAVE_PATH, 'utf8'));
-  assert(saved.version === 1 && saved.player?.name === '小满' && saved.player.morningLetter?.text, '存档包含 M4 玩家、菜园与晨间来信');
+  assert(saved.version === 1 && saved.player?.name === '小满' && saved.player.morningLetter?.text, '存档包含 M5 玩家、菜园与晨间来信');
   assert(saved.player.sleepCount >= 1 && Array.isArray(saved.residents) && saved.residents.length === 16, '存档保存了新一天的小镇与 16 位居民');
 
   const finalSnapshot = await snapshot();

@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "style": "lantern-ink",
+  "outline": "hand-ink",
+  "buildings": {
+    "library": {
+      "src": "/sprites/buildings/library.png",
+      "width": 576,
+      "height": 384
+    },
+    "flower": {
+      "src": "/sprites/buildings/flower.png",
+      "width": 576,
+      "height": 384
+    },
+    "townhall": {
+      "src": "/sprites/buildings/townhall.png",
+      "width": 960,
+      "height": 480
+    },
+    "clinic": {
+      "src": "/sprites/buildings/clinic.png",
+      "width": 576,
+      "height": 384
+    },
+    "home_north": {
+      "src": "/sprites/buildings/home_north.png",
+      "width": 576,
+      "height": 384
+    },
+    "bakery": {
+      "src": "/sprites/buildings/bakery.png",
+      "width": 576,
+      "height": 480
+    },
+    "cafe": {
+      "src": "/sprites/buildings/cafe.png",
+      "width": 672,
+      "height": 480
+    },
+    "tavern": {
+      "src": "/sprites/buildings/tavern.png",
+      "width": 672,
+      "height": 480
+    },
+    "workshop": {
+      "src": "/sprites/buildings/workshop.png",
+      "width": 672,
+      "height": 384
+    },
+    "home_west1": {
+      "src": "/sprites/buildings/home_west1.png",
+      "width": 480,
+      "height": 384
+    },
+    "home_west2": {
+      "src": "/sprites/buildings/home_west2.png",
+      "width": 576,
+      "height": 384
+    },
+    "home_east1": {
+      "src": "/sprites/buildings/home_east1.png",
+      "width": 480,
+      "height": 384
+    },
+    "home_east2": {
+      "src": "/sprites/buildings/home_east2.png",
+      "width": 672,
+      "height": 384
+    },
+    "home_south": {
+      "src": "/sprites/buildings/home_south.png",
+      "width": 576,
+      "height": 384
+    },
+    "newsroom": {
+      "src": "/sprites/buildings/newsroom.png",
+      "width": 288,
+      "height": 384
+    }
+  }
+}

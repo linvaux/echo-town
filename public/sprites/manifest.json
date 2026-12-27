@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "style": "lantern-ink",
+  "frame": {
+    "width": 96,
+    "height": 128
+  },
+  "layout": {
+    "columns": 6,
+    "rows": 4,
+    "walkFrames": 4,
+    "idleFrames": 2,
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "walkFramesPerSecond": 9,
+    "idleFramesPerSecond": 1.6
+  },
+  "characters": {
+    "player": {
+      "src": "/sprites/characters/xiaoman.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "iris": {
+      "src": "/sprites/characters/linwan.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "mara": {
+      "src": "/sprites/characters/mara.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "theo": {
+      "src": "/sprites/characters/theo.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "poppy": {
+      "src": "/sprites/characters/poppy.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "rosa": {
+      "src": "/sprites/characters/rosa.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "bram": {
+      "src": "/sprites/characters/bram.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "wren": {
+      "src": "/sprites/characters/wren.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "otto": {
+      "src": "/sprites/characters/otto.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "milo": {
+      "src": "/sprites/characters/milo.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "juno": {
+      "src": "/sprites/characters/juno.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "nell": {
+      "src": "/sprites/characters/nell.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "sable": {
+      "src": "/sprites/characters/sable.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "tilly": {
+      "src": "/sprites/characters/tilly.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "hugo": {
+      "src": "/sprites/characters/hugo.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "finn": {
+      "src": "/sprites/characters/finn.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    },
+    "ash": {
+      "src": "/sprites/characters/ash.png",
+      "displayWidth": 36,
+      "displayHeight": 48,
+      "nameOffset": 51
+    }
+  }
+}

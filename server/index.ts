@@ -36,7 +36,7 @@ import { SEED_BY_ID } from './residents';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.ECHOTOWN_DATA_DIR ? path.resolve(process.env.ECHOTOWN_DATA_DIR) : path.join(ROOT, 'data');
 const DIST_DIR = path.join(ROOT, 'dist');
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 
 function loadDotEnv(): void {
   const envPath = path.join(ROOT, '.env');

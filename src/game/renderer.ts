@@ -9,6 +9,11 @@ import {
   type TileKind,
 } from '../../shared/types';
 import { CROP_BY_ID } from '../../shared/farming';
+import {
+  pickCharacterSpriteFrame,
+  spritePhase,
+  type CharacterSprite,
+} from './sprites';
 
 const PI2 = Math.PI * 2;
 
@@ -116,7 +121,7 @@ export class TownRenderer {
   readonly map: MapData;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly staticLayer: HTMLCanvasElement;
+  private staticLayer: HTMLCanvasElement;
   private readonly T: number;
   private snapshot: Snapshot | null = null;
   private selectedId: string | null = null;
@@ -131,6 +136,8 @@ export class TownRenderer {
   private cameraX = 0;
   private cameraY = 0;
   private cameraReady = false;
+  private characterSprites = new Map<string, CharacterSprite>();
+  private buildingSprites = new Map<string, HTMLImageElement>();
 
   constructor(canvas: HTMLCanvasElement, map: MapData) {
     this.canvas = canvas;
@@ -164,6 +171,17 @@ export class TownRenderer {
 
   setHover(id: string | null): void {
     this.hoverId = id;
+  }
+
+  /** Attach hand-ink PNG sheets once they finish loading. Missing ids keep the procedural look. */
+  setCharacterSprites(sprites: Map<string, CharacterSprite>): void {
+    this.characterSprites = sprites;
+  }
+
+  /** Replace procedural facades with hand-ink sheets and rebuild the cached town layer. */
+  setBuildingSprites(sprites: Map<string, HTMLImageElement>): void {
+    this.buildingSprites = sprites;
+    this.staticLayer = this.buildStaticLayer();
   }
 
   setCameraMode(mode: 'player' | 'town'): void {
@@ -687,6 +705,15 @@ export class TownRenderer {
     const by = b.y * T;
     const bw = b.w * T;
     const bh = b.h * T;
+    const sprite = this.buildingSprites.get(b.id);
+    if (sprite) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(sprite, bx, by, bw, bh);
+      ctx.restore();
+      return;
+    }
     const bottom = by + bh;
     const wallTop = by + bh * 0.44;
 
@@ -1449,7 +1476,12 @@ export class TownRenderer {
     const selected = r.id === this.selectedId;
     const hovered = r.id === this.hoverId;
     const walking = r.moving;
-    const bob = walking ? Math.sin(time * 11 + px * 0.1) * 1.25 : Math.sin(time * 1.7 + px * 0.03) * 0.45;
+    const sprite = this.characterSprites.get(r.id);
+    const bob = sprite
+      ? 0
+      : walking
+        ? Math.sin(time * 11 + px * 0.1) * 1.25
+        : Math.sin(time * 1.7 + px * 0.03) * 0.45;
     const feetY = py + 5 + bob;
     const scale = selected ? 1.06 : 1;
 
@@ -1462,6 +1494,29 @@ export class TownRenderer {
     ellipse(ctx, 0, 2, 9.5, 4.2);
     ctx.fill();
 
+    if (sprite) {
+      // Hand-ink sheet: 4 walk frames + 2 breathing frames per direction.
+      const frame = pickCharacterSpriteFrame(sprite, r.facing, walking, time, spritePhase(r.id));
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (selected || hovered) {
+        ctx.shadowColor = selected ? 'rgba(255,208,123,0.82)' : 'rgba(255,255,255,0.35)';
+        ctx.shadowBlur = selected ? 8 : 4;
+      }
+      ctx.drawImage(
+        sprite.image,
+        frame.sx,
+        frame.sy,
+        sprite.frameWidth,
+        sprite.frameHeight,
+        -sprite.displayWidth / 2,
+        -sprite.displayHeight + 5,
+        sprite.displayWidth,
+        sprite.displayHeight,
+      );
+      ctx.restore();
+    } else {
     // Legs.
     const legOffset = walking ? Math.sin(time * 11 + px * 0.1) * 2.2 : 0;
     ctx.fillStyle = '#31343d';
@@ -1547,10 +1602,11 @@ export class TownRenderer {
       ellipse(ctx, 0, -15, 15, 20);
       ctx.stroke();
     }
+    }
     ctx.restore();
 
     // Name plate (all characters; quieter for unselected ones).
-    const nameY = py - 40;
+    const nameY = py - (sprite?.nameOffset ?? 40);
     ctx.save();
     ctx.font = '600 10px "Microsoft YaHei","Noto Sans SC",sans-serif';
     const tw = ctx.measureText(r.name).width;
@@ -1684,8 +1740,9 @@ export class TownRenderer {
     time: number,
   ): void {
     const bubbleActive = r.bubble && r.bubble.until > snapshot.now;
+    const topOffset = this.characterSprites.get(r.id)?.nameOffset ?? 40;
     if (bubbleActive && r.bubble) {
-      this.drawSpeechBubble(ctx, r.bubble.text, px, py - 46);
+      this.drawSpeechBubble(ctx, r.bubble.text, px, py - topOffset - 6);
       return;
     }
     if (r.moving) return;

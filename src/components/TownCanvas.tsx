@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MapData, Resident, Snapshot } from '../../shared/types';
 import { TownRenderer } from '../game/renderer';
+import { loadBuildingSprites, loadCharacterSprites } from '../game/sprites';
 import { moodInfo } from '../utils';
 
 interface Props {
@@ -22,12 +23,25 @@ export function TownCanvas({ map, snapshot, selectedId, cameraMode, onSelect }: 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<TownRenderer | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
+  const [spriteCount, setSpriteCount] = useState(0);
+  const [buildingSpriteCount, setBuildingSpriteCount] = useState(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
     const renderer = new TownRenderer(canvas, map);
     rendererRef.current = renderer;
+    let alive = true;
+    void loadCharacterSprites().then((sprites) => {
+      if (!alive) return;
+      renderer.setCharacterSprites(sprites);
+      setSpriteCount(sprites.size);
+    });
+    void loadBuildingSprites().then((sprites) => {
+      if (!alive) return;
+      renderer.setBuildingSprites(sprites);
+      setBuildingSpriteCount(sprites.size);
+    });
     let raf = 0;
     const tick = (time: number) => {
       renderer.draw(time);
@@ -35,6 +49,7 @@ export function TownCanvas({ map, snapshot, selectedId, cameraMode, onSelect }: 
     };
     raf = requestAnimationFrame(tick);
     return () => {
+      alive = false;
       cancelAnimationFrame(raf);
       rendererRef.current = null;
     };
@@ -106,6 +121,8 @@ export function TownCanvas({ map, snapshot, selectedId, cameraMode, onSelect }: 
         <canvas
           ref={canvasRef}
           className="town-canvas"
+          data-sprite-count={spriteCount}
+          data-building-sprite-count={buildingSpriteCount}
           aria-label="回声镇 2D 小镇地图。点击居民查看详情。"
           onMouseMove={handleMove}
           onMouseLeave={handleLeave}
